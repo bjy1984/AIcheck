@@ -19093,7 +19093,7 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <ElTabs class="audit-drawer-tabs">
+          <ElTabs default-value="raw-vault" class="audit-drawer-tabs">
             <ElTabPane label="原始运行档案" name="raw-vault" lazy>
               <FdeRawVaultPanel
                 :review-run-id="
@@ -19415,7 +19415,7 @@ onBeforeUnmount(() => {
             </ElDescriptionsItem>
           </ElDescriptions>
 
-          <ElTabs class="audit-drawer-tabs">
+          <ElTabs default-value="engines" class="audit-drawer-tabs">
             <ElTabPane label="引擎" name="engines">
               <ElTable :data="selectedOcrEngineRows" border>
                 <ElTableColumn prop="engine" label="引擎" min-width="180" show-overflow-tooltip>

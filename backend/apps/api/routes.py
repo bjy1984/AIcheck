@@ -3057,13 +3057,13 @@ def ndt_report_readiness(report: dict[str, Any], submitted_film_ids: set[str]) -
         blockers.append(
             {
                 "code": "NDT_REPORT_OCR_NOT_COMPLETE",
-                "message": "无损检测报告 OCR 未完成，不能提交待审查。",
+                "message": "无损检测报告的文字还没有识别完成，暂时不能提交审查。",
                 "documentId": document.get("id"),
                 "ocrStatus": ocr_status,
             }
         )
     if document and ocr_status in {"已识别", "人工修正"} and not fields:
-        blockers.append({"code": "NDT_REPORT_FIELDS_MISSING", "message": "无损检测报告缺少 OCR 结构化字段。"})
+        blockers.append({"code": "NDT_REPORT_FIELDS_MISSING", "message": "没有从无损检测报告里读出内容，请核对上传的文件是否清晰、完整。"})
 
     required_fields = ["reportNo", "method"]
     missing_fields = [field for field in required_fields if not compact_plain_text(report.get(field), 120)]
@@ -3072,7 +3072,7 @@ def ndt_report_readiness(report: dict[str, Any], submitted_film_ids: set[str]) -
 
     has_bbox = any(item.get("bbox") for item in fields)
     if fields and not has_bbox:
-        blockers.append({"code": "NDT_FIELD_BBOX_MISSING", "message": "无损检测报告关键字段缺少 bbox 证据。"})
+        blockers.append({"code": "NDT_FIELD_BBOX_MISSING", "message": "无损检测报告的关键内容没有定位到原文位置。"})
 
     method = compact_plain_text(report.get("method"), 20).upper()
     if method == "RT":
@@ -3090,7 +3090,7 @@ def ndt_report_readiness(report: dict[str, Any], submitted_film_ids: set[str]) -
             blockers.append({"code": "RT_FILM_LINK_MISSING", "message": "RT 报告缺少底片/影像关联。"})
 
     if document and ocr_status in {"已识别", "人工修正"} and not has_bbox:
-        warnings.append({"code": "NDT_BBOX_REVIEW_RECOMMENDED", "message": "建议人工复核 OCR 字段定位框。"})
+        warnings.append({"code": "NDT_BBOX_REVIEW_RECOMMENDED", "message": "建议对照原文核对识别结果。"})
     return {
         "reportId": report.get("id"),
         "documentId": (document or {}).get("id"),

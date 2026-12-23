@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.main import app
+from libs import notifications
 from libs.business_pack import build_project_tree, load_business_pack
 from libs.db.repository import repo
 from libs.material_targeting import review_points_for_project
@@ -509,3 +510,73 @@ def test_certificate_expiring_on_the_last_day_still_covers_it(valid_until: str, 
         }
     )
     assert result["result"] == expected
+
+
+# ---- P2：结论下了，补正事项跟着关 ----
+
+
+def _return_node_24() -> str:
+    submitted_binding("BIND-B3-1", "DOC-B3-1", bindingIds=["BIND-B3-1"])
+    result = ok(
+        client.post(
+            f"{NODE_URL}/actions/return-correction",
+            headers=INSPECTION,
+            json={
+                "mode": "return_correction",
+                "opinion": "证书过期，请更换。",
+                "reason": "证书过期，请更换。",
+                "bindingIds": ["BIND-B3-1"],
+            },
+        )
+    )
+    return result["rectification"]["id"]
+
+
+def _open_correction_todos() -> list[dict]:
+    return [
+        item
+        for item in repo.state["todos"]
+        if item.get("projectId") == PROJECT
+        and item.get("kind") == "rectification"
+        and item.get("nodeId") == NODE
+        and item.get("status") == notifications.PENDING
+    ]
+
+
+def _still_says_open() -> bool:
+    return "RECTIFICATION_OPEN" in client.get(f"{NODE_URL}/audit-workspace", headers=INSPECTION).text
+
+
+def test_satisfied_closes_the_corrections_of_that_node() -> None:
+    evidence = located_links()
+    rectification_id = _return_node_24()
+    other = {**deepcopy(repo.find_one("rectifications", rectification_id)), "id": "REC-OTHER-NODE", "nodeId": 25}
+    repo.state["rectifications"].append(other)
+    assert _still_says_open() and _open_correction_todos()
+
+    ok(
+        client.post(
+            f"{NODE_URL}/review-opinions",
+            headers=INSPECTION,
+            json={"result": "满足要求", "opinion": "资料齐全。", "evidenceLinkIds": evidence},
+        )
+    )
+    closed = repo.find_one("rectifications", rectification_id)
+    assert closed["status"] == "已关闭" and closed["closedAt"]
+    assert not _still_says_open()
+    assert not _open_correction_todos(), "单子关了，施工方不该还挂着这条待办"
+    assert repo.find_one("rectifications", "REC-OTHER-NODE")["status"] == "待反馈", "别的节点不受影响"
+
+
+@pytest.mark.parametrize("result", ["需补正", "证据不足"])
+def test_unsettled_conclusions_leave_the_correction_open(result: str) -> None:
+    rectification_id = _return_node_24()
+    ok(
+        client.post(
+            f"{NODE_URL}/review-opinions",
+            headers=INSPECTION,
+            json={"result": result, "opinion": "还差资料。", "evidenceLinkIds": []},
+        )
+    )
+    assert repo.find_one("rectifications", rectification_id)["status"] == "待反馈"
+    assert _open_correction_todos()

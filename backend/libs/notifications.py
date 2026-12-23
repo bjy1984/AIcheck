@@ -37,6 +37,9 @@ UNASSIGNED_NAMES = {"", "待分配"}
 # 监检「审这份资料」类待办：节点下了结论或退回后就算办完了
 REVIEW_KINDS = frozenset({"submission_review", "resubmission_review", "ndt_submission_review", "ndt_resubmission_review"})
 RECTIFICATION_KINDS = frozenset({"rectification"})
+#: 下了这两种结论，节点就不再等补正；「需补正」「证据不足」还要对方交资料
+SETTLED_RESULTS = frozenset({"满足要求", "不适用"})
+CLOSED = "已关闭"
 NDT_MATERIAL_CATEGORY = "无损检测资料"
 
 
@@ -285,9 +288,33 @@ def material_role(document: dict[str, Any] | None) -> str:
     return "ndt" if category == NDT_MATERIAL_CATEGORY else "contractor"
 
 
+def close_corrections(state: dict[str, Any], *, project_id: str, node_id: int, result: str) -> list[str]:
+    """节点判了「满足要求」或「不适用」：这个节点的补正事项到此为止，单子和还挂着的补正待办一起关。
+
+    原来没有任何地方会把补正单改成「已关闭」，结论都下完了，流程里还写着「仍有 1 个补正事项未关闭」。"""
+    if result not in SETTLED_RESULTS:
+        return []
+    now = server_time()
+    reason = f"监检已下结论：{result}"
+    closed: list[str] = []
+    for item in state.get("rectifications") or []:
+        if not isinstance(item, dict) or item.get("projectId") != project_id or item.get("status") == CLOSED:
+            continue
+        if int(item.get("nodeId") or 0) != int(node_id):
+            continue
+        item["status"] = CLOSED
+        item["closedAt"] = now
+        item["closeReason"] = reason
+        _bump(item, now)
+        closed.append(str(item.get("id")))
+    close_todos(state, project_id=project_id, kinds=RECTIFICATION_KINDS, node_id=node_id, reason=reason)
+    return closed
+
+
 def node_concluded(state: dict[str, Any], *, project_id: str, node_id: int, result: str, node_name: str = "") -> None:
     """监检保存了节点结论：审资料的待办办完了；施工方、无损检测、建设方都该知道结论。"""
     close_todos(state, project_id=project_id, kinds=REVIEW_KINDS, node_id=node_id, reason=f"监检已下结论：{result}")
+    close_corrections(state, project_id=project_id, node_id=node_id, result=result)
     label = f"节点 {node_id}{f' {node_name}' if node_name else ''}"
     notify(
         state,

@@ -166,7 +166,7 @@ const taskIssue = computed(() => {
   margin-bottom: 16px;
 }
 
-.task-head span {
+.task-head > div:first-child > span {
   display: block;
   margin-bottom: 4px;
   font-size: 12px;

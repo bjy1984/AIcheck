@@ -31,12 +31,8 @@ assert.ok(sfc.includes('handleDownloadArchivePackage'), '归档包导出被误�
  * 建设方拿着那串 sha256 会以为交工资料齐了——**空包和齐全的包，
  * 在提示上长得一模一样**。
  */
-assert.ok(/const notifyExportResult = /.test(sfc), '导出结果要按项数分流，不能一律报成功')
-assert.ok(
-  /if \(!itemCount\) \{[\s\S]{0,200}ElMessage\.warning/.test(sfc),
-  '0 项要走警告，不能走 success'
-)
-assert.ok(/不能作为交付依据/.test(sfc), '空包要说清楚它不能当交付依据')
+// 2026-12-23 起这条判断搬到 exportDelivery.ts（一次点击直接下载），行为由 exportDelivery.test.ts 看着；
+// 这里只钉住两个入口都走它、空包的原因都说了。
 assert.ok(/还没有节点通过审查/.test(sfc), '归档包为空要说明常见原因')
 assert.ok(/还没有已确认的证据/.test(sfc), '证据包为空要说明常见原因')
 
@@ -45,8 +41,16 @@ const archiveAt = sfc.indexOf('const handleDownloadArchivePackage')
 const evidenceAt = sfc.indexOf('const handleDownloadEvidencePackage')
 const archiveBlock = sfc.slice(archiveAt, evidenceAt)
 const evidenceBlock = sfc.slice(evidenceAt, evidenceAt + 1400)
-assert.ok(/notifyExportResult\(/.test(archiveBlock), '归档包没走统一判断')
-assert.ok(/notifyExportResult\(/.test(evidenceBlock), '证据包没走统一判断')
+for (const [name, block] of [
+  ['归档包', archiveBlock],
+  ['证据包', evidenceBlock]
+]) {
+  assert.ok(
+    /itemCount: Number\(res\.data\.itemCount \|\| 0\)/.test(block),
+    `${name}没把项数交给统一判断`
+  )
+  assert.ok(/await deliverPackage\(pack\)/.test(block), `${name}没走统一判断`)
+}
 assert.ok(!/ElMessage\.success\(\s*`归档包导出任务已创建/.test(sfc), '还残留着无条件报成功的旧写法')
 
 console.log('Owner export button contract passed')

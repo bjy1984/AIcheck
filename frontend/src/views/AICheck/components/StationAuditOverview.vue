@@ -981,6 +981,29 @@ const toggle = async (nodeId: number) => {
 }
 /* 窄屏：标签放到内容上方、去掉缩进，流程图留给横向滚动 */
 @media (max-width: 640px) {
+  /* 第一行只放编号、节点名和箭头，标签、必传、按钮换到第二行：
+     原来全挤在一行，有按钮的那几行节点名被挤到看不见（2026-12-23 审计第 3 批） */
+  .station-node {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+
+  .station-node-main {
+    flex: 1 1 calc(100% - 68px);
+  }
+
+  .station-node-name {
+    white-space: normal;
+  }
+
+  .station-node > :not(.station-node-id, .station-node-main, .station-node-chevron) {
+    order: 1;
+  }
+
+  .station-node > .el-button {
+    margin-left: auto;
+  }
+
   .station-node-materials .station-materials-meter {
     display: none;
   }

@@ -18,6 +18,7 @@ type AicheckBusinessErrorRecord = AicheckBusinessErrorPayload & {
 let latestBusinessError: AicheckBusinessErrorRecord | undefined
 
 const reasonHints: Record<string, string> = {
+  AUTH_REQUIRED: '请重新登录后再试。',
   FORBIDDEN: '请确认当前角色、项目、节点和动作授权，必要时联系管理员补充权限。',
   ARCHIVED_READONLY: '当前对象已归档或处于只读状态，只能查看、预览或下载。',
   TASK_RUNNING: '已有任务正在运行，请稍后查看任务进度，避免重复触发。',
@@ -58,6 +59,13 @@ const suffixHints: Array<[RegExp, string]> = [
   [/UNSUPPORTED$/, '当前操作或配置暂不支持，请调整后重试。']
 ]
 
+/**
+ * 后端那句话已经说清楚怎么回事的错误：原样显示，不再接补救话术和错误码。
+ * AUTH_REQUIRED 以 REQUIRED 结尾，原来被当成漏填，「账号或密码错误」后面接了一句
+ * 「请补充必填信息后重试」（2026-12-23 审计第 3 批）。
+ */
+const selfExplanatoryReasons = new Set(['CONFLICT', 'AUTH_REQUIRED'])
+
 const getReason = (payload?: AicheckBusinessErrorPayload) => {
   const reason = payload?.data?.reason
   return typeof reason === 'string' && reason.trim() ? reason.trim() : ''
@@ -80,9 +88,7 @@ const formatBusinessError = (payload: AicheckBusinessErrorPayload, fallback: str
     typeof payload.message === 'string' && payload.message.trim() ? payload.message.trim() : ''
   const message = customMessage || fallback
   const reason = getReason(payload)
-  // Backend already sent an actionable business message for generic CONFLICT
-  // (e.g. duplicate username). Do not append catch-all recovery text or error codes.
-  if (reason === 'CONFLICT' && customMessage) {
+  if (selfExplanatoryReasons.has(reason) && customMessage) {
     return customMessage
   }
   const hint = getHint(reason)

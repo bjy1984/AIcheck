@@ -5687,7 +5687,7 @@ onMounted(() => {
         <ElAlert
           type="info"
           :closable="false"
-          title="填好项目名称就可以点「立项」。参建单位和人员不用在这里配：立项后会给出邀请链接，发给施工、无损、建设单位，他们自己填写申请，你审核通过即可。"
+          title="填好项目名称就可以点「创建项目」。参建单位和人员不用在这里配：创建后会给出邀请链接，发给施工、无损、建设单位，他们自己填写申请，你审核通过即可。"
           class="mt-12px"
         />
         <ElForm label-position="top" class="wizard-form">

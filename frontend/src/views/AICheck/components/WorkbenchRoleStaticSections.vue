@@ -126,7 +126,7 @@ const emit = defineEmits<{
   'retry-rectifications': []
   'retry-report-archive': []
   upload: [materialCategory?: string]
-  bind: []
+  bind: [documentId?: string, nodeId?: number]
   rectify: [rectificationId?: string]
   'view-rectification': [rectificationId: string]
   'upload-correction': [payload: { rectificationId: string; nodeId: number }]
@@ -524,8 +524,8 @@ const requestUpload = (materialCategory?: string) => {
   if (!props.readOnly) emit('upload', materialCategory)
 }
 
-const requestBind = () => {
-  if (!props.readOnly) emit('bind')
+const requestBind = (nodeId?: number) => {
+  if (!props.readOnly) emit('bind', undefined, nodeId)
 }
 
 const requestFileView = (file: ContractorFileRow) => {

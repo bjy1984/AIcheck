@@ -34,6 +34,14 @@
   }
 }
 
+/* 1366 这类笔记本：监检的按钮最多，项目名让出一点宽度，按钮就能排在一行 */
+@media (1360px < width <= 1600px) {
+  .topbar:not(.is-business-topbar) {
+    grid-template-columns: minmax(240px, 300px) minmax(44px, max-content) minmax(0, 1fr) max-content;
+    gap: 12px;
+  }
+}
+
 @media (900px < width <= 1360px) {
   .topbar.is-business-topbar {
     grid-template-columns: minmax(260px, 360px) minmax(44px, max-content) minmax(0, 1fr) max-content;

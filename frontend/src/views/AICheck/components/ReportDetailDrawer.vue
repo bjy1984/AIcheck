@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useWindowSize } from '@vueuse/core'
 import {
   ElAlert,
   ElButton,
@@ -22,6 +23,7 @@ import {
 } from 'element-plus'
 import type { ReportDetailPayload, ReportSection } from '@/api/aicheck'
 import type { EvidenceLink } from '@/types/aicheck'
+import { evidenceTypeText } from '../evidenceProvenance'
 import { getStatusTagType } from './status'
 
 type EditableReportSection = ReportSection & {
@@ -51,6 +53,10 @@ const visible = computed({
   get: () => props.modelValue,
   set: (value) => emit('update:modelValue', value)
 })
+
+// 手机上两组并排会把字段名挤成竖排、右半边看不到（2026-12-23 审计第 3 批）
+const { width: windowWidth } = useWindowSize()
+const compact = computed(() => windowWidth.value <= 768)
 
 const report = computed(() => props.detail?.report)
 const evidenceMap = computed(
@@ -250,7 +256,7 @@ const evidenceOptionLabel = (evidence: EvidenceLink) =>
         </div>
       </div>
 
-      <ElDescriptions :column="2" border class="report-descriptions">
+      <ElDescriptions :column="compact ? 1 : 2" border class="report-descriptions">
         <ElDescriptionsItem label="报告名称">{{ report.title }}</ElDescriptionsItem>
         <ElDescriptionsItem label="生成范围">
           {{ report.scope === 'project' ? '项目范围' : '当前节点' }}
@@ -260,7 +266,7 @@ const evidenceOptionLabel = (evidence: EvidenceLink) =>
         <ElDescriptionsItem label="生成时间">{{ report.generatedAt }}</ElDescriptionsItem>
         <ElDescriptionsItem label="证据数量">{{ detail.evidenceLinks.length }}</ElDescriptionsItem>
         <ElDescriptionsItem label="证据范围">
-          {{ detail.evidenceScope?.source || '未返回证据范围' }}
+          {{ detail.evidenceScope ? '监检已确认的节点资料' : '没有记录' }}
         </ElDescriptionsItem>
         <ElDescriptionsItem label="证据校验">
           {{ detail.evidenceValidation?.passed ? '通过' : '未通过/待校验' }}
@@ -279,14 +285,15 @@ const evidenceOptionLabel = (evidence: EvidenceLink) =>
         </div>
       </ElAlert>
 
-      <ElTabs class="detail-tabs">
+      <!-- 分页有 name 就必须指定默认页，否则打开是一片空白 -->
+      <ElTabs default-value="sections" class="detail-tabs">
         <ElTabPane label="报告章节" name="sections">
           <div v-if="isEditing" class="section-editor">
             <ElAlert
               type="info"
               :closable="false"
               show-icon
-              title="编辑章节正文和证据引用，证据只能从当前报告 confirmed scope 中选择。"
+              title="编辑章节正文和证据引用，证据只能从本报告已确认的证据中选择。"
             />
             <div v-if="evidenceIdOptions.length" class="evidence-id-strip">
               <span>可用证据</span>
@@ -366,7 +373,9 @@ const evidenceOptionLabel = (evidence: EvidenceLink) =>
 
         <ElTabPane label="证据引用" name="evidence">
           <ElTable :data="detail.evidenceLinks" border height="320">
-            <ElTableColumn prop="objectType" label="类型" width="120" />
+            <ElTableColumn label="类型" width="100">
+              <template #default="{ row }">{{ evidenceTypeText(row) }}</template>
+            </ElTableColumn>
             <ElTableColumn prop="fileName" label="文件" min-width="180" show-overflow-tooltip />
             <ElTableColumn prop="pageNo" label="页码" width="72" />
             <ElTableColumn prop="quotedText" label="摘录" min-width="220" show-overflow-tooltip />
@@ -436,7 +445,7 @@ const evidenceOptionLabel = (evidence: EvidenceLink) =>
   margin-left: 0;
 }
 
-.report-head span {
+.report-head > div:first-child > span {
   display: block;
   margin-bottom: 4px;
   font-size: 12px;

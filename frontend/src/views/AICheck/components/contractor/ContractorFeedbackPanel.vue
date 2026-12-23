@@ -29,7 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   view: [rectificationId: string]
   upload: [payload: { rectificationId: string; nodeId: number }]
-  bind: []
+  bind: [nodeId: number]
   rectify: [rectificationId: string]
 }>()
 
@@ -88,7 +88,9 @@ const opinionOf = (item: ContractorFeedbackRow) => item.requirement || item.issu
       </div>
       <div class="feedback-links">
         <button type="button" @click="emit('view', item.rectificationId)">查看详情</button>
-        <button type="button" :disabled="readOnly" @click="emit('bind')">关联已有文件</button>
+        <button type="button" :disabled="readOnly" @click="emit('bind', item.nodeId)"
+          >关联已有文件</button
+        >
       </div>
     </article>
 

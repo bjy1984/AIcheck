@@ -607,27 +607,27 @@ export const uploadCompletionPresentationFor = (payload: {
   if (processingStatus === '需重试' || dispatchFailed) {
     return {
       tone: 'warning',
-      message: '文件已保存，请联系管理员在 OCR/向量任务中心重试后续处理。',
+      message: '文件已保存，不用重新上传；但文字识别没有启动，请联系项目管理员处理。',
       resetSelection: true
     }
   }
   if (hasWarnings) {
     return {
       tone: 'warning',
-      message: '文件已保存，请联系管理员在 OCR/向量任务中心重试后续处理。',
+      message: '文件已保存，不用重新上传；但文字识别没有启动，请联系项目管理员处理。',
       resetSelection: true
     }
   }
   if (processingStatus === '等待派发') {
     return {
       tone: 'warning',
-      message: `${fileLabel}已保存，OCR/索引任务正在等待派发。请联系项目管理员确认处理状态。`,
+      message: `${fileLabel}已保存，不用重新上传；文字识别还没有开始，如果长时间没有进展，请联系项目管理员。`,
       resetSelection: true
     }
   }
   return {
     tone: 'success',
-    message: `已上传 ${fileLabel}，OCR 和索引处理已进入队列`,
+    message: `已上传 ${fileLabel}，正在排队识别文字`,
     resetSelection: true
   }
 }

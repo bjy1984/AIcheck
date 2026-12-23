@@ -33,6 +33,8 @@ const props = defineProps<{
   loading: boolean
   operationError?: string
   initialDocumentId?: string
+  /** 从某条退回意见点进来时，那条意见所在的环节。 */
+  initialNodeId?: number
 }>()
 
 const emit = defineEmits<{
@@ -91,7 +93,11 @@ const resetForm = () => {
   form.documentId = firstFile?.id || ''
   form.documentVersionId = firstFile?.currentVersionId || ''
   form.usage = props.role === 'ndt' ? '检测报告' : '原始提交'
-  form.targetNodeIds = selectedNode.value ? [selectedNode.value.nodeId] : []
+  // 施工方是从文件点进来的，「当前节点」只是默认停在的 16，不是他选的：预选它，
+  // 每份文件都会顺手挂到 16。没有明确的环节就留空，让人自己选。
+  const presetNodeId =
+    props.initialNodeId || (isContractor.value ? undefined : selectedNode.value?.nodeId)
+  form.targetNodeIds = presetNodeId ? [presetNodeId] : []
 }
 
 const handleFileChange = () => {
@@ -99,10 +105,6 @@ const handleFileChange = () => {
 }
 
 const handleSubmit = () => {
-  if (!selectedNode.value) {
-    ElMessage.warning('请先选择节点')
-    return
-  }
   if (!form.documentId || !form.documentVersionId) {
     ElMessage.warning('请选择文件和版本')
     return
@@ -112,7 +114,7 @@ const handleSubmit = () => {
     return
   }
   emit('submit', {
-    nodeId: selectedNode.value.nodeId,
+    nodeId: form.targetNodeIds[0],
     nodeIds: form.targetNodeIds,
     bindings: [
       {
@@ -144,7 +146,7 @@ watch(
     append-to-body
   >
     <template v-if="packageData && projectFiles.length">
-      <ElDescriptions :column="2" border class="node-summary">
+      <ElDescriptions v-if="!isContractor" :column="2" border class="node-summary">
         <ElDescriptionsItem label="当前节点">
           {{ selectedNode?.nodeId }} · {{ selectedNode?.name }}
         </ElDescriptionsItem>
@@ -209,6 +211,7 @@ watch(
             collapse-tags
             collapse-tags-tooltip
             filterable
+            :placeholder="isContractor ? '选择环节，可多选' : '选择节点，可多选'"
           >
             <ElOption
               v-for="node in nodeOptions"
@@ -224,7 +227,7 @@ watch(
       <ElTable :data="projectFiles" border height="180">
         <ElTableColumn prop="fileName" label="资料池文件" min-width="220" show-overflow-tooltip />
         <ElTableColumn prop="sourceOrgName" label="来源" width="150" show-overflow-tooltip />
-        <ElTableColumn prop="currentOcrStatus" label="OCR" width="100" />
+        <ElTableColumn prop="currentOcrStatus" label="文字识别" width="100" />
         <ElTableColumn label="状态" width="100">
           <template #default="{ row }">
             <ElTag :type="getStatusTagType(projectFileStatus(row))" size="small" effect="plain">

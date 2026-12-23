@@ -59,7 +59,7 @@ const title = computed(() => (props.mode === 'report' ? '检测报告详情' : '
         }}</ElDescriptionsItem>
       </ElDescriptions>
 
-      <ElTabs class="detail-tabs">
+      <ElTabs default-value="films" class="detail-tabs">
         <ElTabPane label="关联底片" name="films">
           <ElTable :data="reportDetail.films" border height="220">
             <ElTableColumn prop="filmNo" label="底片编号" min-width="150" show-overflow-tooltip />
@@ -131,7 +131,7 @@ const title = computed(() => (props.mode === 'report' ? '检测报告详情' : '
         }}</ElDescriptionsItem>
       </ElDescriptions>
 
-      <ElTabs class="detail-tabs">
+      <ElTabs default-value="records" class="detail-tabs">
         <ElTabPane label="抽查记录" name="records">
           <ElTable :data="feedbackDetail.records" border height="240">
             <ElTableColumn prop="recordNo" label="记录编号" min-width="160" show-overflow-tooltip />

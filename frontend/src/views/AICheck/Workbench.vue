@@ -220,6 +220,7 @@ import NodeReviewTimeline from './components/NodeReviewTimeline.vue'
 import { useBatchRecheck } from './useBatchRecheck'
 import { useNodeReviewDraft } from './useNodeReviewDraft'
 import { downloadSignedFile } from './signedDownload'
+import { deliverExport, type ExportPackage } from './exportDelivery'
 import { useProjectRectifications } from './useProjectRectifications'
 import ArchiveDetailDrawer from './components/ArchiveDetailDrawer.vue'
 import DocumentBindDialog from './components/DocumentBindDialog.vue'
@@ -430,6 +431,7 @@ const ndtReportUploadVisible = ref(false)
 const bindDialogVisible = ref(false)
 const bindDialogError = ref('')
 const bindDialogDocumentId = ref('')
+const bindDialogNodeId = ref<number>()
 const submissionDialogVisible = ref(false)
 const submissionDialogError = ref('')
 const submissionHistoryVisible = ref(false)
@@ -3374,7 +3376,7 @@ const handleCreateNdtReportUpload = async (
     }
     ndtReportUploadVisible.value = false
     ndtReportUploadError.value = ''
-    ElMessage.success(`检测报告 ${createdReports[0]?.reportNo || ''} 已上传并进入 OCR 队列`)
+    ElMessage.success(`检测报告 ${createdReports[0]?.reportNo || ''} 已上传，正在排队识别文字`)
     await Promise.all([loadProjectBundle(), loadNdtData()])
   } catch (error) {
     showNdtReportUploadError('检测报告上传失败，请检查报告字段、关联底片和文件状态。', error)
@@ -3415,9 +3417,14 @@ const handleCreateNdtFilm = async (
   }
 }
 
-const handleOpenBindDialog = (documentId?: string) => {
-  if (!ensureWritableNode()) return
+// 施工方可以把文件关联到任何环节，不受当前停在哪个节点限制
+const ensureCanBind = () =>
+  role.value === 'contractor' ? ensureWritableProject() : ensureWritableNode()
+
+const handleOpenBindDialog = (documentId?: string, nodeId?: number) => {
+  if (!ensureCanBind()) return
   bindDialogDocumentId.value = documentId || ''
+  bindDialogNodeId.value = nodeId
   bindDialogError.value = ''
   bindDialogVisible.value = true
 }
@@ -3639,7 +3646,7 @@ const handleBindDocuments = async (payload: {
   nodeIds: number[]
   bindings: Array<Pick<NodeFileBinding, 'documentId' | 'documentVersionId' | 'usage'>>
 }) => {
-  if (!ensureWritableNode()) return
+  if (!ensureCanBind()) return
   actionLoading.value = true
   bindDialogError.value = ''
   try {
@@ -3652,9 +3659,7 @@ const handleBindDocuments = async (payload: {
     }
     ElMessage.success(
       role.value === 'contractor'
-        ? payload.nodeIds.length > 1
-          ? `文件已关联 ${payload.nodeIds.length} 个审核环节`
-          : '文件已关联当前审核环节'
+        ? `文件已关联 ${payload.nodeIds.length} 个审核环节`
         : payload.nodeIds.length > 1
           ? `资料已挂载到 ${payload.nodeIds.length} 个节点`
           : '资料已挂载到当前节点'
@@ -4386,6 +4391,7 @@ const handleGenerateReport = async (payload: {
 
 const handleExportReport = async (reportId: string) => {
   if (!activeProjectId.value) return
+  let exportId = ''
   actionLoading.value = true
   try {
     const res = await exportReportApi(
@@ -4400,12 +4406,12 @@ const handleExportReport = async (reportId: string) => {
       showActionError('报告导出任务创建失败，请检查报告状态和导出权限。')
       return
     }
-    ElMessage.success('报告导出任务已创建')
+    exportId = res.data.exportId
     await loadReportArchive()
-    await handleOpenExportTask(res.data.exportId)
   } finally {
     actionLoading.value = false
   }
+  await deliverPackage({ exportId, label: '报告' })
 }
 
 const handlePreviewReport = (reportId: string) => {
@@ -4594,31 +4600,21 @@ const handlePreviewArchiveUrl = (url: string) => {
   })
 }
 
-const exportManifestHint = (hash?: string) => (hash ? ` · ${hash.slice(0, 18)}` : '')
-
-/* 导出 0 项不是成功。
- *
- * 线上实测（2026-08-16，建设方 P-2026-8FC0B5）：点「归档包」「证据包」，
- * 两次都弹绿色的「导出任务已创建（0 项 · sha256:…）」。而项目里 69 个节点、
- * **已通过 0 个**、归档条目 0 条——确实无内容可导。
- *
- * 问题不在导出空包，在于**系统把一件没做成的事报成了成功**：建设方拿着
- * 那串 sha256 会以为交工资料已经齐了。空包和齐全的包，在提示上长得一模一样。
- *
- * 0 项时给警告并说明为什么、下一步做什么；有内容时才算成功。
- */
-const notifyExportResult = (label: string, itemCount: number, hash?: string, emptyHint = '') => {
-  if (!itemCount) {
-    ElMessage.warning(
-      `${label}里没有任何内容（0 项）。${emptyHint}导出任务仍会留档，但这个包不能作为交付依据。`
-    )
-    return
-  }
-  ElMessage.success(`${label}导出任务已创建（${itemCount} 项${exportManifestHint(hash)}）`)
-}
+const deliverPackage = (pack: ExportPackage) =>
+  deliverExport(pack, {
+    loadTask: async (exportId) => {
+      const res = await getExportTaskApi(activeProjectId.value, exportId).catch(() => undefined)
+      rememberReadOnlyExportTask(res?.data.task)
+      return res?.data.task
+    },
+    download: handleDownloadExport,
+    openDetails: handleOpenExportTask,
+    warn: (message) => void ElMessage.warning(message)
+  })
 
 const handleDownloadArchivePackage = async () => {
   if (!activeProjectId.value) return
+  let pack: ExportPackage
   actionLoading.value = true
   try {
     const res = await getArchivePackageApi(activeProjectId.value)
@@ -4626,16 +4622,16 @@ const handleDownloadArchivePackage = async () => {
       showActionError('归档包生成失败，请检查项目归档状态和下载权限。')
       return
     }
-    notifyExportResult(
-      '归档包',
-      Number(res.data.itemCount || 0),
-      res.data.manifestHash,
-      '通常是因为还没有节点通过审查。'
-    )
-    await handleOpenExportTask(res.data.exportId)
+    pack = {
+      exportId: res.data.exportId,
+      label: '归档包',
+      itemCount: Number(res.data.itemCount || 0),
+      emptyHint: '通常是因为还没有节点通过审查。'
+    }
   } finally {
     actionLoading.value = false
   }
+  await deliverPackage(pack)
 }
 
 const handleDownloadEvidencePackage = async (payload?: { reportId?: string }) => {
@@ -4645,6 +4641,7 @@ const handleDownloadEvidencePackage = async (payload?: { reportId?: string }) =>
     ElMessage.warning('请先选择节点或报告后再生成证据定位包')
     return
   }
+  let pack: ExportPackage
   actionLoading.value = true
   try {
     const res = await getEvidencePackageApi(activeProjectId.value, params)
@@ -4652,16 +4649,16 @@ const handleDownloadEvidencePackage = async (payload?: { reportId?: string }) =>
       showActionError('证据定位包生成失败，请检查节点证据和下载权限。')
       return
     }
-    notifyExportResult(
-      '证据包',
-      Number(res.data.itemCount || 0),
-      res.data.manifestHash,
-      '通常是因为该节点还没有已确认的证据。'
-    )
-    await handleOpenExportTask(res.data.exportId)
+    pack = {
+      exportId: res.data.exportId,
+      label: '证据包',
+      itemCount: Number(res.data.itemCount || 0),
+      emptyHint: '通常是因为该节点还没有已确认的证据。'
+    }
   } finally {
     actionLoading.value = false
   }
+  await deliverPackage(pack)
 }
 
 const handleArchiveReport = async (reportId: string) => {
@@ -6714,6 +6711,7 @@ onBeforeUnmount(() => {
         :loading="actionLoading"
         :operation-error="bindDialogError"
         :initial-document-id="bindDialogDocumentId"
+        :initial-node-id="bindDialogNodeId"
         @submit="handleBindDocuments"
       />
 
@@ -7215,8 +7213,10 @@ onBeforeUnmount(() => {
   color: #27364d;
   white-space: nowrap;
   scrollbar-width: none;
-  flex-wrap: nowrap;
-  gap: 14px;
+
+  /* 放不下就换行：不换行又靠右排，最左边的「待办消息」会被切掉半个字，还滚不回去 */
+  flex-wrap: wrap;
+  gap: 6px 14px;
   align-items: center;
   justify-content: flex-end;
 }

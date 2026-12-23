@@ -27,7 +27,7 @@ const queued = uploadCompletionPresentationFor({
 })
 assert.deepEqual(queued, {
   tone: 'success',
-  message: '已上传 2 个文件，OCR 和索引处理已进入队列',
+  message: '已上传 2 个文件，正在排队识别文字',
   resetSelection: true
 })
 
@@ -38,7 +38,7 @@ const retry = uploadCompletionPresentationFor({
 })
 assert.equal(retry.tone, 'warning')
 assert.equal(retry.resetSelection, true, '文件已保存后必须清空选择，不能诱导重复上传')
-assert.equal(retry.message, '文件已保存，请联系管理员在 OCR/向量任务中心重试后续处理。')
+assert.equal(retry.message, '文件已保存，不用重新上传；但文字识别没有启动，请联系项目管理员处理。')
 assert.doesNotMatch(retry.message, /已进入队列|重传/)
 
 const warning = uploadCompletionPresentationFor({
@@ -49,7 +49,10 @@ const warning = uploadCompletionPresentationFor({
 })
 assert.equal(warning.tone, 'warning')
 assert.equal(warning.resetSelection, true, '后处理警告不应保留上传选择')
-assert.equal(warning.message, '文件已保存，请联系管理员在 OCR/向量任务中心重试后续处理。')
+assert.equal(
+  warning.message,
+  '文件已保存，不用重新上传；但文字识别没有启动，请联系项目管理员处理。'
+)
 
 const workbench = readFileSync(fileURLToPath(new URL('./Workbench.vue', import.meta.url)), 'utf8')
 assert.match(workbench, /uploadPostProcessingWarning/, '后处理警告必须独立于上传错误状态')
