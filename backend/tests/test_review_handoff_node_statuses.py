@@ -87,6 +87,7 @@ def test_database_refresh_failure_does_not_return_cached_status(monkeypatch, suf
         calls.append((keys, strict))
         raise RuntimeError("private database details")
 
+    monkeypatch.setattr(repo, "_loaded_tenants", {"TENANT-DEFAULT"})  # 进程启动时已整库载入
     monkeypatch.setattr(repo, "sync_postgres", SimpleNamespace(close=lambda: None))
     monkeypatch.setattr(repo, "refresh_collections_incrementally", broken_refresh)
     response = client.get(f"/api/projects/{PROJECT}/{suffix}", headers=HEADERS)

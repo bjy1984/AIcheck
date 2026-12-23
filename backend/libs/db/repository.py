@@ -373,6 +373,8 @@ class InMemoryRepository:
         self._tenant_idempotency_baselines: dict[str, PayloadBaseline] = {}
         self._tenant_pgvector_baseline_ids: dict[str, set[str]] = {}
         self._loaded_tenants: set[str] = set()
+        # 保存失败后内存已作废、等着整库重载的院（见 _mark_loaded_after）
+        self._awaiting_full_reload: set[str] = set()
         self.state = runtime_initial_state() if seed else {key: [] for key in STATE_COLLECTIONS}
         self._persistence_baseline: dict[tuple[str, str], str] = {}
         self._singleton_baseline: dict[str, str] = {}
@@ -543,7 +545,19 @@ class InMemoryRepository:
         return str(tenant_id or configured_tenant_id()) in self._loaded_tenants
 
     def mark_tenant_loaded(self, tenant_id: str | None = None) -> None:
-        self._loaded_tenants.add(str(tenant_id or configured_tenant_id()))
+        tenant = str(tenant_id or configured_tenant_id())
+        self._awaiting_full_reload.discard(tenant)
+        self._loaded_tenants.add(tenant)
+
+    def _mark_loaded_after(self, *, partial: bool) -> None:
+        """加载完记「已加载」。内存作废之后，只补几个集合不算。
+
+        作废后的内存是初始状态（生产上就是演示工程）。补了几个集合就记成已加载，
+        整库重载会被跳过，真实工程和账号一直回不来（2026-12-23）。
+        """
+        if partial and configured_tenant_id() in self._awaiting_full_reload:
+            return
+        self.mark_tenant_loaded()
 
     def invalidate_tenant(self, tenant_id: str | None = None) -> None:
         self._loaded_tenants.discard(str(tenant_id or configured_tenant_id()))
@@ -568,7 +582,7 @@ class InMemoryRepository:
             raise RuntimeError("Cannot restore a tenant snapshot outside its tenant context.")
         if snapshot.get("state") is None:
             self.reset()
-            self._loaded_tenants.discard(tenant_id)
+            self._awaiting_full_reload.add(tenant_id)
             return
         self.state = self.clone(snapshot["state"])
         self._persistence_baseline = dict(snapshot.get("persistenceBaseline") or {})
@@ -584,6 +598,7 @@ class InMemoryRepository:
 
     def reset(self) -> None:
         self._loaded_tenants.discard(configured_tenant_id())
+        self._awaiting_full_reload.discard(configured_tenant_id())
         self.state = runtime_initial_state()
         # 一个刚丢掉全部 state 的 repo，没有任何增量刷新的立足点：水位线是"内存里
         # 已经反映到这一刻"的承诺，state 清空之后这个承诺就不成立了。留着它，
@@ -4519,7 +4534,7 @@ class InMemoryRepository:
             ((str(collection_name), str(object_id)), self.canonical_persistence_payload(json.loads(payload)))
             for collection_name, object_id, payload in rows
         )
-        self.mark_tenant_loaded()
+        self._mark_loaded_after(partial=selected_state_keys is not None)
         if selected_state_keys is not None:
             selected_collections_set = {
                 STATE_COLLECTIONS[key] for key in selected_state_keys if key in STATE_COLLECTIONS
@@ -5385,7 +5400,7 @@ class InMemoryRepository:
                 ((str(collection_name), str(object_id)), self.canonical_persistence_payload(payload))
                 for collection_name, object_id, payload, _updated_at in rows
             )
-            self.mark_tenant_loaded()
+            self._mark_loaded_after(partial=selected_state_keys is not None)
             if selected_state_keys is not None:
                 selected_collections_set = {
                     STATE_COLLECTIONS[key] for key in selected_state_keys if key in STATE_COLLECTIONS
@@ -6985,6 +7000,19 @@ def load_state(selected_state_keys: set[str] | None = None, tenant_id: str | Non
             release_free_memory()
         return
     repo.load_from_sqlite(selected_state_keys, tenant_id=tenant_id)
+
+
+def ensure_tenant_state_loaded(tenant_id: str | None = None) -> bool:
+    """这个院还没整库载入过（刚启动，或上次保存失败后作废了）就载入；返回这次有没有载入。
+
+    先拿锁再判断：「已加载」的标记比数据早一步设好，不排队就可能读到换了一半的内存。
+    同时到的请求也因此只有第一个去读库，其余等它读完。
+    """
+    with repo._sync_postgres_lock:
+        if repo.tenant_is_loaded(tenant_id):
+            return False
+        load_state(tenant_id=tenant_id)
+        return True
 
 
 def load_review_run_state(review_run_id: str) -> None:

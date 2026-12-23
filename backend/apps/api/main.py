@@ -77,6 +77,7 @@ from libs.db.repository import (
     STATE_COLLECTIONS,
     ConcurrentPersistenceError,
     IllegalNodeStatusTransition,
+    ensure_tenant_state_loaded,
     flush_mutation_records,
     flush_state,
     load_state,
@@ -307,11 +308,17 @@ async def attach_operation_id(request: Request, call_next):
 
 
 def refresh_state_if_stale(tenant_id: str | None) -> None:
-    """请求前把过期集合拉回内存。
+    """请求前把过期集合拉回内存；这个院还没整库载入过，就先整库载入。
 
-    失败一律吞掉：探针不是数据源，它挂了让整个 API 跟着挂是本末倒置。
-    仓库层已经记了日志，这里不重复。
+    探针失败一律吞掉：它不是数据源，它挂了让整个 API 跟着挂是本末倒置
+    （仓库层已经记了日志，这里不重复）。整库载入失败则照常抛出：此时内存里
+    只有初始状态，继续应答等于拿演示数据当真实数据。
+
+    必须在增量刷新之前、也不看要不要登录：原来只在登录分支里载入，保存失败之后
+    不登录的请求一直用着演示数据，登录的请求也会被增量刷新抢先记成「已加载」。
     """
+    if ensure_tenant_state_loaded(tenant_id or None):
+        return
     repo.refresh_stale_state_from_postgres(tenant_id=tenant_id or None)
 
 

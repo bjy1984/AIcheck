@@ -523,6 +523,7 @@ def test_runtime_ui_context_reads_cached_scope_without_probing_and_exposes_no_ds
 
     from apps.api.main import app
     from libs import runtime_database_scope as scope_module
+    from libs.db.repository import repo
 
     dsn = (
         "postgresql://route-user:route-password@route-secret-host/route_cache"
@@ -543,6 +544,7 @@ def test_runtime_ui_context_reads_cached_scope_without_probing_and_exposes_no_ds
         "_probe_runtime_database_scope",
         lambda *_args, **_kwargs: pytest.fail("public runtime route must be cache-only"),
     )
+    monkeypatch.setattr(repo, "_loaded_tenants", {"TENANT-DEFAULT"})  # 进程启动时已整库载入
 
     response = TestClient(app).get("/runtime/ui-context")
 

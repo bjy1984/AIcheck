@@ -11743,6 +11743,7 @@ def test_admin_audit_logs_use_postgres_page_contract(monkeypatch) -> None:
     repo.postgres_enabled = True
     repo.postgres_dsn = "postgresql://test"
     monkeypatch.setattr(repo, "configure_sync_postgres", lambda dsn=None: None)
+    monkeypatch.setattr(repo, "_loaded_tenants", {"TENANT-DEFAULT"})  # 进程启动时已整库载入
 
     data = assert_ok(client.get("/admin/audit-logs?page=2&pageSize=2", headers={"X-Role": "admin"}))
     assert data["page"] == 2

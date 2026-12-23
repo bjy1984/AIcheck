@@ -31,9 +31,9 @@ os.environ.update(AICHECK_REQUIRE_AUTH='false', AICHECK_ALLOW_DEV_TOKENS='true',
     AICHECK_ENABLE_DEMO_DATA='true', AICHECK_ENABLE_COMPATIBILITY_MOCKS='true',
     AICHECK_WORKSTATIONS_ENABLED='true', AICHECK_DATABASE_URL='', DATABASE_URL='')
 from apps.api.main import app
-from libs.db.repository import repo, STATE_COLLECTIONS
+from libs.db.repository import load_state, repo
 repo.configure_sync_postgres(settings['dsn'])
-repo.load_collections_into_state(list(STATE_COLLECTIONS))
+load_state()
 import uvicorn
 uvicorn.run(app, fd=settings['fd'], lifespan='off', log_level='error', access_log=False)
 """
