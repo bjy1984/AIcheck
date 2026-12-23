@@ -28,6 +28,7 @@ CRON_SCRIPTS = (
     "reconcile_stalled_agent_executions.py",
     "reconcile_stalled_analysis_runs.py",
     "reconcile_stuck_index_tasks.py",
+    "reset_untouched_node_statuses.py",
 )
 
 

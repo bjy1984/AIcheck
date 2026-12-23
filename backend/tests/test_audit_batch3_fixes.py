@@ -389,7 +389,12 @@ def test_new_project_starts_with_every_node_untouched(pack_id: str) -> None:
 
 def test_status_reset_touches_only_nodes_nobody_worked_on() -> None:
     sys.path.insert(0, str(BACKEND_ROOT))
-    from scripts.reset_untouched_node_statuses import untouched_demo_status_nodes
+    from scripts.reset_untouched_node_statuses import skip_reason, untouched_demo_status_nodes
+
+    assert skip_reason({"name": "某某管道工程", "status": "草稿/立项中"}) is None
+    assert skip_reason({"name": "写操作审计-勿动-1", "status": "草稿/立项中"}) == "夜间探针的项目"
+    assert skip_reason({"name": "某某管道工程", "status": "已归档"}) == "已归档"
+    assert skip_reason(None) == "没有项目记录"
 
     pack = load_business_pack("engineering_inspection_v1")
     nodes = [
