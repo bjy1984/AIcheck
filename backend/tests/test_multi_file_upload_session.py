@@ -184,6 +184,7 @@ def test_postgres_eight_file_session_persists_every_hash_and_binding(
 
     apply_migrations(isolated_postgres_url)
     repo.ensure_postgres_schema()
+    monkeypatch.setattr(repo, "_loaded_tenants", {"TENANT-DEFAULT"})  # setup_function 改的单位只在内存里，别去读空库
     try:
         upload, completed_files = _create_and_put_eight_files()
         completed = _complete_eight_file_session(upload, completed_files)

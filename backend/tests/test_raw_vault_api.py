@@ -83,6 +83,7 @@ def test_payload_returns_exact_bytes_and_hash_header(monkeypatch) -> None:
         ),
     )
     monkeypatch.setenv("AICHECK_DATABASE_URL", "postgresql://unused")
+    monkeypatch.setattr(repo, "_loaded_tenants", {"TENANT-DEFAULT"})  # 进程启动时已整库载入
 
     class FakeConnection:
         def __enter__(self):
