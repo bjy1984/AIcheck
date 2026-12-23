@@ -2320,10 +2320,7 @@ def _generate_finding_drafts_once(
 
     qwen_runtime = qwen_runtime_public_config()
     estimated_cost = model_cost_cny(
-        {
-            "input_tokens": estimated_input_tokens,
-            "output_tokens": budget_policy["maxOutputTokens"],
-        },
+        {"input_tokens": estimated_input_tokens, "output_tokens": budget_policy["maxOutputTokens"]},
         # 按实际要用的模型计价。以前用全局单价（2／8），换贵的模型后这道上限会少算好几倍
         model=str(context.get("modelOverride") or "") or resolved_model_label(str(review_run.get("modelAlias") or "review-chat")),
     )["total"]
