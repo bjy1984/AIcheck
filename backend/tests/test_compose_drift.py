@@ -25,7 +25,6 @@ from scripts.compose_drift_check import (
 PRODUCTION_CONTAINERS = {
     "aicheck-api",
     "aicheck-web",
-    "aicheck-onlyoffice",
     "aicheck-postgres",
     "aicheck-redis",
     "aicheck-minio",
@@ -59,7 +58,8 @@ def test_gateway_and_office_are_declared() -> None:
     services = declared_services()
     assert "web" in services
     assert services["web"]["container_name"] == "aicheck-web"
-    assert "onlyoffice" in services
+    # ONLYOFFICE 2026-12-22 下线：没有功能在用，却不带令牌对外开着
+    assert "onlyoffice" not in services
 
 
 def test_模型网关豁免是查出来的不是写死的() -> None:
@@ -182,7 +182,7 @@ def test_inline编排下temporal不再报成漂移() -> None:
     """按当前生产实际在跑的容器算一次，missing 必须为空——探针不该有常红项。"""
     running = {
         "aicheck-api", "aicheck-postgres", "aicheck-redis", "aicheck-minio", "aicheck-web",
-        "aicheck-onlyoffice", "aicheck-ocr-service", "aicheck-worker-business",
+        "aicheck-ocr-service", "aicheck-worker-business",
         "aicheck-worker-cpu-heavy", "aicheck-worker-llm", "aicheck-worker-ocr-remote",
     }
     report = drift(running, declared_services())

@@ -31,20 +31,19 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
-from urllib.parse import urlparse
 
 sys.path.insert(0, "/app")
+
+from scripts.alert_notify import notify
 
 STATUS_PATH = "/tmp/health-status.txt"
 ALERT_PATH = "/tmp/health-alert.log"
 # 放宿主机挂载目录：容器重建后还记得发过什么，不会每次部署都重发一遍
 NOTIFY_STATE_PATH = "/app/output/ops/health-alert-state.json"
-NOTIFY_REPEAT_HOURS = 24
 # 只载巡检要看的集合。整库要 5.7 GB，和夜间探针撞在一起会触发内核 OOM（2026-12-22）
 HEALTH_STATE_KEYS = {
     "knowledge_sources",
@@ -189,6 +188,11 @@ def check() -> tuple[list[str], list[str]]:
     # 夜间探针（六角色写审计 + 一键分析可用性）必须**新鲜且全绿**。
     # 探针只在夜里跑，坏了没人看日志等于没跑；状态文件在宿主机挂载目录，
     # 跨部署持久，文件缺失本身就是异常（要么探针从没跑过，要么写不进去）。
+    from libs.security.data_service_test_mode import enabled as noauth_enabled
+
+    if noauth_enabled():
+        alerts.append("免登录测试开关开着：任何人不登录就能上传资料做文字识别（按页收费），测完请关掉")
+
     for label, path in (
         ("写审计探针", "/app/output/ops/last-write-probe.json"),
         ("一键分析探针", "/app/output/ops/last-analysis-probe.json"),
@@ -276,60 +280,6 @@ def mineru_token_alerts(jobs: list, now: datetime, *, opener=None) -> list[str]:
         return []  # 其他状态说明服务有回应；真连不上由上面的识别结果来报
     except Exception:  # noqa: BLE001 -- 一时连不上不算令牌失效，别误报
         return []
-
-
-def alert_key(alert: str) -> str:
-    """去掉数字再比：「已 53 小时未跑」和「已 54 小时未跑」是同一件事。"""
-    return re.sub(r"\d+(?:\.\d+)?", "#", alert)
-
-
-def webhook_payload(url: str, text: str) -> dict:
-    """企业微信、钉钉同一种格式；飞书不同。"""
-    host = urlparse(url).hostname or ""
-    if host.endswith(("feishu.cn", "larksuite.com")):
-        return {"msg_type": "text", "content": {"text": text}}
-    return {"msgtype": "text", "text": {"content": text}}
-
-
-def notify(alerts: list[str], now: datetime, *, url: str, state_path: str, opener=None) -> str:
-    """有新问题、满一天还没好、或全部恢复时发一条到群里。返回做了什么，不返回地址（地址里有密钥）。"""
-    try:
-        with open(state_path, encoding="utf-8") as handle:
-            state = json.load(handle)
-    except (OSError, ValueError):
-        state = {}
-    previous = set(state.get("keys") or [])
-    current = {alert_key(item) for item in alerts}
-    try:
-        sent_at = datetime.fromisoformat(str(state.get("sentAt") or ""))
-        stale = (now - sent_at).total_seconds() >= NOTIFY_REPEAT_HOURS * 3600
-    except (TypeError, ValueError):
-        stale = True
-    if not current and not previous:
-        return "无需通知"
-    if current and not (current - previous) and not stale:
-        return "已通知过"
-    if current:
-        text = "AIcheck 生产告警\n" + "\n".join(f"• {item}" for item in alerts)
-    else:
-        text = "AIcheck 生产已恢复正常"
-    body = json.dumps(webhook_payload(url, text), ensure_ascii=False).encode()
-    request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
-    try:
-        with (opener or urllib.request.urlopen)(request, timeout=15) as response:
-            reply = json.loads(response.read().decode() or "{}")
-    except Exception as exc:  # noqa: BLE001 -- 发不出去只记一行，下一轮再试
-        return f"通知发送失败：{exc.__class__.__name__}"
-    code = reply.get("errcode", reply.get("code", 0)) if isinstance(reply, dict) else 0
-    if code not in (0, None):
-        return f"通知被群机器人拒绝：{code}"
-    # 发成功才记：没发出去就当没通知过，下一轮重发
-    try:
-        with open(state_path, "w", encoding="utf-8") as handle:
-            json.dump({"keys": sorted(current), "sentAt": now.isoformat()}, handle, ensure_ascii=False)
-    except OSError as exc:
-        return f"通知已发送，状态没记下来：{exc.__class__.__name__}"
-    return "通知已发送"
 
 
 def recent_model_success(attempts: list, now: datetime, hours: float = 6.0) -> bool:

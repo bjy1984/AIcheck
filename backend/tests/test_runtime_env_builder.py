@@ -169,3 +169,11 @@ def test_有Jev密钥才开Jev_且只开走项目开关的阶段(tmp_path: pathl
     assert on["AICHECK_JEV_PRIMARY_DECISION_ENABLED"] == on["AICHECK_JEV_FACT_CHECK_ENABLED"] == "true"
     for stage in ("DOCUMENT_ROUTING", "SECOND_OPINION", "CLAIM_SHADOW"):
         assert f"AICHECK_JEV_{stage}_ENABLED" not in on, "不走项目开关的阶段不开"
+
+
+def test_正式环境不认演示账号_上传行为不跟着变(tmp_path: pathlib.Path):
+    env = _build(tmp_path, {"AICHECK_POSTGRES_PASSWORD": "pw"})
+    assert env["AICHECK_ENABLE_DEMO_USERS"] == "false"
+    # 关掉演示账号会让对象存储默认变成「必需」，这里要明写才不会顺带改变上传
+    assert env["AICHECK_REQUIRE_OBJECT_STORAGE"] == "false"
+    assert "AICHECK_ONLYOFFICE_BASE" not in env

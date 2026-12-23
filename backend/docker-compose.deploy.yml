@@ -417,15 +417,6 @@ services:
     depends_on:
       - api-service
 
-  # ONLYOFFICE 曾用于 Office 在线预览，现已改用镜像内置的 LibreOffice 转 PDF
-  # （见 libs/office_preview.py）。容器还在跑但业务不再依赖它——列在这里是为了
-  # 让漂移检查闭合，同时把「可以下线」这件事记在案上。
-  onlyoffice:
-    image: onlyoffice/documentserver:8.2
-    container_name: aicheck-onlyoffice
-    restart: unless-stopped
-    profiles: ["legacy"]
-
   temporal-service:
     image: temporalio/auto-setup:1.26.2
     restart: unless-stopped

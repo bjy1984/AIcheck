@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from libs.db.repository import STATE_COLLECTIONS
+from scripts import alert_notify
 
 SCRIPTS = pathlib.Path(__file__).resolve().parents[1] / "scripts"
 _SPEC = importlib.util.spec_from_file_location("health_watch_ops", SCRIPTS / "health_watch.py")
@@ -108,28 +109,28 @@ def test_群通知_新问题立刻发_同一问题一天一次_恢复发一条(t
         return _Reply(b'{"errcode": 0}')
 
     kwargs = {"url": "https://qyapi.weixin.qq.com/x?key=k", "state_path": str(tmp_path / "s.json"), "opener": opener}
-    health_watch.notify(["探针已 53 小时未跑"], NOW, **kwargs)
-    health_watch.notify(["探针已 54 小时未跑"], NOW + timedelta(minutes=10), **kwargs)  # 只是数字变了
+    alert_notify.notify(["探针已 53 小时未跑"], NOW, **kwargs)
+    alert_notify.notify(["探针已 54 小时未跑"], NOW + timedelta(minutes=10), **kwargs)  # 只是数字变了
     assert len(sent) == 1
-    health_watch.notify(["探针已 54 小时未跑", "令牌已失效"], NOW + timedelta(minutes=20), **kwargs)
+    alert_notify.notify(["探针已 54 小时未跑", "令牌已失效"], NOW + timedelta(minutes=20), **kwargs)
     assert len(sent) == 2 and "令牌已失效" in sent[1]
-    health_watch.notify(["探针已 80 小时未跑"], NOW + timedelta(hours=25), **kwargs)
+    alert_notify.notify(["探针已 80 小时未跑"], NOW + timedelta(hours=25), **kwargs)
     assert len(sent) == 3
-    health_watch.notify([], NOW + timedelta(hours=26), **kwargs)
+    alert_notify.notify([], NOW + timedelta(hours=26), **kwargs)
     assert "恢复正常" in sent[3]
-    health_watch.notify([], NOW + timedelta(hours=27), **kwargs)
+    alert_notify.notify([], NOW + timedelta(hours=27), **kwargs)
     assert len(sent) == 4
 
 
 def test_通知没发成功下一轮要重发(tmp_path):
     kwargs = {"url": "https://oapi.dingtalk.com/x", "state_path": str(tmp_path / "s.json")}
-    assert "拒绝" in health_watch.notify(["坏了"], NOW, opener=lambda *_a, **_k: _Reply(b'{"errcode": 310000}'), **kwargs)
-    assert health_watch.notify(["坏了"], NOW, opener=lambda *_a, **_k: _Reply(b'{"errcode": 0}'), **kwargs) == "通知已发送"
+    assert "拒绝" in alert_notify.notify(["坏了"], NOW, opener=lambda *_a, **_k: _Reply(b'{"errcode": 310000}'), **kwargs)
+    assert alert_notify.notify(["坏了"], NOW, opener=lambda *_a, **_k: _Reply(b'{"errcode": 0}'), **kwargs) == "通知已发送"
 
 
 def test_飞书用另一种格式():
-    assert health_watch.webhook_payload("https://open.feishu.cn/x", "a") == {"msg_type": "text", "content": {"text": "a"}}
-    assert health_watch.webhook_payload("https://oapi.dingtalk.com/x", "a")["msgtype"] == "text"
+    assert alert_notify.webhook_payload("https://open.feishu.cn/x", "a") == {"msg_type": "text", "content": {"text": "a"}}
+    assert alert_notify.webhook_payload("https://oapi.dingtalk.com/x", "a")["msgtype"] == "text"
 
 
 def test_一次性秘密接口_网关与部署检查是同一批():

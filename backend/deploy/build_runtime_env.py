@@ -49,6 +49,10 @@ runtime = {
     "AICHECK_TENANT_MODE": "shared",
     "AICHECK_REDIS_URL": "redis://aicheck-redis:6379/0",
     "AICHECK_REQUIRE_AUTH": "true",
+    # 不认代码里的内置演示账号和测试密码。程序默认是开，必须在这里明确关掉。
+    "AICHECK_ENABLE_DEMO_USERS": "false",
+    # 上一项关掉后，对象存储会跟着变成「必需」，改变上传失败时的行为；这里明确维持原样。
+    "AICHECK_REQUIRE_OBJECT_STORAGE": "false",
     "AICHECK_ENABLE_DEMO_DATA": "true",
     "AICHECK_BOOTSTRAP_LOCAL_ROLES": "true",
     "AICHECK_STRICT_PRODUCTION": "false",
@@ -70,8 +74,6 @@ runtime = {
     "AICHECK_MINIO_SECURE": "false",
     # 任务派发走 celery，队列由各 worker 容器消费
     "AICHECK_TASK_DISPATCH": "celery",
-    # Office 在线预览：浏览器经本机 nginx 反代 /onlyoffice/ 访问，与页面同源
-    "AICHECK_ONLYOFFICE_BASE": "/onlyoffice",
     "AICHECK_REVIEW_ORCHESTRATION": "inline",
     # 模型链路：通义（DashScope 兼容模式）直连，不经 LiteLLM 网关。
     #
