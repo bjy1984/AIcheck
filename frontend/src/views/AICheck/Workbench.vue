@@ -53,6 +53,7 @@ import {
   getDocumentOriginalBlobApi,
   getEvidencePackageApi,
   getExportTaskApi,
+  getSignedFileUrlApi,
   getInspectionDateCompareApi,
   getInspectionAuditOverviewApi,
   getInspectionSubmittedDocumentsApi,
@@ -218,6 +219,7 @@ import BatchRecheckPanel from './components/BatchRecheckPanel.vue'
 import NodeReviewTimeline from './components/NodeReviewTimeline.vue'
 import { useBatchRecheck } from './useBatchRecheck'
 import { useNodeReviewDraft } from './useNodeReviewDraft'
+import { downloadSignedFile } from './signedDownload'
 import { useProjectRectifications } from './useProjectRectifications'
 import ArchiveDetailDrawer from './components/ArchiveDetailDrawer.vue'
 import DocumentBindDialog from './components/DocumentBindDialog.vue'
@@ -523,6 +525,13 @@ const inspectionAuditItemLabels: Record<InspectionAuditItemKey, string> = {
   report: '报告复核',
   archive: '签发归档'
 }
+/**
+ * 地址栏里的审计项，认不出来的停在 AI 复核。七项都要认：原来只认人工结论，
+ * 点「报告」「归档」等步骤时地址一变就被改回 AI 复核，要点第二次才打开。
+ */
+const inspectionAuditItemKeyOf = (value: unknown): InspectionAuditItemKey =>
+  inspectionAuditItemKeys.find((key) => key === String(value || '')) || 'ai_review'
+/** 换节点时只沿用人工结论，其余从 AI 复核看起。 */
 const inspectionReviewItemKey = (value: unknown): InspectionAuditItemKey =>
   String(value || '') === 'human_review' ? 'human_review' : 'ai_review'
 const emptyInspectionAuditItems = (): InspectionAuditItem[] =>
@@ -2652,7 +2661,7 @@ const loadProjects = async () => {
     if (preserveRouteSelection) {
       activeNodeId.value = requestedNodeId
       activeWorkbenchSection.value = 'node'
-      activeInspectionAuditItem.value = inspectionReviewItemKey(route.query.auditItem)
+      activeInspectionAuditItem.value = inspectionAuditItemKeyOf(route.query.auditItem)
     }
     await loadProjectBundle({ preserveSelection: preserveRouteSelection })
     if (role.value === 'inspection' && route.query.openFileLibrary === '1') {
@@ -2949,18 +2958,6 @@ const ensureWritableProject = () => {
   return true
 }
 
-const openBusinessUrl = (label: string, url?: string) => {
-  if (!url) {
-    ElMessage.warning(`${label}暂不可用`)
-    return
-  }
-  if (/^https?:\/\//.test(url)) {
-    window.open(url, '_blank', 'noopener,noreferrer')
-    return
-  }
-  ElMessage.success(`${label}已生成：${url}`)
-}
-
 const openPreviewDrawer = (target?: Partial<PreviewDrawerTarget>) => {
   previewDrawerTarget.value = {
     source: target?.source || 'node',
@@ -3092,8 +3089,28 @@ const handlePreviewDrawerImageError = () => {
   previewDrawerOriginalError.value = '图片预览加载失败，请尝试下载后查看。'
 }
 
+const runDownload = async (fileId: string, fileName: string, url?: string) => {
+  if (actionLoading.value) return
+  actionLoading.value = true
+  try {
+    await downloadSignedFile(fileId, fileName, {
+      sign: url ? async () => ({ data: { url } }) : getSignedFileUrlApi,
+      fetchApiBlob: getDocumentOriginalBlobApi
+    })
+    ElMessage.success(`已开始下载：${fileName}`)
+  } catch (error) {
+    showActionError(error instanceof Error ? error.message : '文件没有下载成功，请重试。')
+  } finally {
+    actionLoading.value = false
+  }
+}
+const handleDownloadArchiveItem = (item: ArchiveItem) => runDownload(item.id, item.name)
+const handleDownloadExport = (task: ExportTask) => runDownload(task.id, task.fileName)
+
 const handleDownloadFile = (url: string) => {
-  openBusinessUrl('文件下载地址', url)
+  // 资料原件可能很大，交给浏览器自己下，不先读进页面
+  if (/^https?:\/\//.test(url)) window.open(url, '_blank', 'noopener,noreferrer')
+  else void runDownload('', fileDetail.value?.document.fileName || '资料', url || 'unavailable')
 }
 
 const rememberReadOnlyExportTask = (task?: ExportTask) => {
@@ -3102,31 +3119,6 @@ const rememberReadOnlyExportTask = (task?: ExportTask) => {
     task,
     ...recentReadOnlyExportTasks.value.filter((item) => item.id !== task.id)
   ].slice(0, 5)
-}
-
-const openLocalArchiveDownloadTask = (item: ArchiveItem) => {
-  if (!item.downloadUrl) {
-    ElMessage.warning('归档资料下载地址暂不可用')
-    return
-  }
-  const task: ExportTask = {
-    id: `DIRECT-${item.id}`,
-    projectId: activeProjectId.value,
-    exportType: 'document',
-    status: '可下载',
-    progress: 100,
-    fileName: item.name,
-    downloadUrl: item.downloadUrl,
-    createdAt: item.updatedAt,
-    finishedAt: item.updatedAt,
-    expiresAt: '签名地址有效期内'
-  }
-  activeExportTaskId.value = task.id
-  exportTaskError.value = ''
-  exportTaskLoading.value = false
-  exportTask.value = task
-  rememberReadOnlyExportTask(task)
-  exportTaskVisible.value = true
 }
 
 const handleOpenUploadDrawer = (target?: string | NdtAtomicMaterial) => {
@@ -4103,9 +4095,9 @@ const handleAiRecheck = async () => {
   }
 }
 
-/** 返回是否真的存上了：「保存并退回补正」要先存成功再退回。 */
-const handleSaveReviewOpinion = async (): Promise<boolean> => {
-  if (!ensureWritableNode()) return false
+/** 保存前的检查和「与 AI 建议不一致」的说明。不能存、或用户中途取消时返回 undefined。 */
+const prepareReviewOpinion = async () => {
+  if (!ensureWritableNode()) return
   if (reviewSaveDisabledReason.value) {
     rememberActionBlocker(
       '人工审查意见暂不能保存',
@@ -4113,11 +4105,11 @@ const handleSaveReviewOpinion = async (): Promise<boolean> => {
       readinessBlockingReasons.value
     )
     ElMessage.warning(reviewSaveDisabledReason.value)
-    return false
+    return
   }
   if (!reviewOpinion.value.trim()) {
     ElMessage.warning('请填写人工审查意见')
-    return false
+    return
   }
   const projectId = activeProjectId.value
   const nodeId = activeNodeId.value
@@ -4137,32 +4129,45 @@ const handleSaveReviewOpinion = async (): Promise<boolean> => {
     aiMapped && aiMapped !== draft.result
       ? await askAiOverrideReason(aiSuggested, draft.result)
       : undefined
-  if (aiMapped && aiMapped !== draft.result && !overrideReason) return false
-  if (!isCurrent()) return false
+  if (aiMapped && aiMapped !== draft.result && !overrideReason) return
+  if (!isCurrent()) return
+  const recordOverride = async () => {
+    if (overrideReason) await recordAiOpinionOverride(overrideReason, aiSuggested, draft.result)
+  }
+  return { projectId, nodeId, draft, etag, isCurrent, recordOverride }
+}
+
+const handleSaveReviewOpinion = async () => {
+  const prepared = await prepareReviewOpinion()
+  if (!prepared) return
+  const { projectId, nodeId, draft, etag, isCurrent, recordOverride } = prepared
   actionLoading.value = true
   try {
     const res = await saveReviewOpinionApi(projectId, nodeId, draft, { etag })
-    if (!isCurrent()) return false
+    if (!isCurrent()) return
     if (!res) {
       showActionError('审查意见保存失败，请检查审查意见和当前节点状态。')
-      return false
+      return
     }
     actionBlocker.value = undefined
     draftRequiresEvidenceSelection.value = false
     ElMessage.success('审查意见已保存')
-    if (overrideReason) await recordAiOpinionOverride(overrideReason, aiSuggested, draft.result)
+    await recordOverride()
     await loadProjectBundle()
-    return true
   } finally {
     actionLoading.value = false
   }
 }
 
-/** 需补正：同一段话先存成结论，再作为补正要求退回施工方（退回本身还会再确认一次）。 */
+/** 需补正：同一段话既是结论，也是发给施工方的补正要求。两件事一次提交，不会只成一半。 */
 const handleSaveAndReturnCorrection = async () => {
   correctionReason.value = reviewOpinion.value
-  if (!(await handleSaveReviewOpinion())) return
-  await handleReturnCorrection()
+  const prepared = await prepareReviewOpinion()
+  if (!prepared) return
+  if (!(await handleReturnCorrection(prepared.draft.opinion))) return
+  actionBlocker.value = undefined
+  draftRequiresEvidenceSelection.value = false
+  await prepared.recordOverride()
 }
 
 /** 资料卡「通知补正」：选上需补正，把缺的资料写进补正要求，再把视线带到右栏。 */
@@ -4216,7 +4221,6 @@ const {
     bindings.value
       .filter((binding) => binding.bindingStatus === '已提交')
       .map((binding) => binding.id),
-  evidenceLinkIds: () => evidenceLinks.value.map((item) => item.id),
   ensureWritableNode: () => ensureWritableNode(),
   confirmIrreversibleAction: (options) => confirmIrreversibleAction(options),
   rememberActionBlocker: (title, message) => rememberActionBlocker(title, message),
@@ -4471,15 +4475,6 @@ const handleOpenArchiveItemDetail = async (archiveItemId: string) => {
 
 const handleOpenExportTask = async (exportId: string) => {
   if (!activeProjectId.value || !exportId) return
-  const cachedTask = recentReadOnlyExportTasks.value.find((task) => task.id === exportId)
-  if (cachedTask?.id.startsWith('DIRECT-')) {
-    activeExportTaskId.value = exportId
-    exportTaskVisible.value = true
-    exportTaskLoading.value = false
-    exportTaskError.value = ''
-    exportTask.value = cachedTask
-    return
-  }
   activeExportTaskId.value = exportId
   exportTaskVisible.value = true
   exportTaskLoading.value = true
@@ -4586,10 +4581,6 @@ const handleRetryExportTask = () => {
   if (activeExportTaskId.value) handleOpenExportTask(activeExportTaskId.value)
 }
 
-const handleDownloadArchiveItem = (item: ArchiveItem) => {
-  openLocalArchiveDownloadTask(item)
-}
-
 const handlePreviewArchiveUrl = (url: string) => {
   openPreviewDrawer({
     source: 'archive',
@@ -4601,10 +4592,6 @@ const handlePreviewArchiveUrl = (url: string) => {
         }`
       : url
   })
-}
-
-const handleDownloadUrl = (url: string) => {
-  openBusinessUrl('下载地址', url)
 }
 
 const exportManifestHint = (hash?: string) => (hash ? ` · ${hash.slice(0, 18)}` : '')
@@ -4828,7 +4815,7 @@ watch(
     if (!projectOptions.value.some((project) => project.id === targetProjectId)) return
     const parsedNodeId = Number(nodeIdQuery || 0)
     const targetNodeId = Number.isFinite(parsedNodeId) && parsedNodeId > 0 ? parsedNodeId : 0
-    const targetItem = inspectionReviewItemKey(auditItemQuery)
+    const targetItem = inspectionAuditItemKeyOf(auditItemQuery)
     activeInspectionWorkspaceView.value = resolveInspectionWorkspaceView(viewQuery)
     if (opensAiAssistant(viewQuery)) aiAssistantOpen.value = true
 
@@ -6430,7 +6417,7 @@ onBeforeUnmount(() => {
                       :requires-evidence-selection="draftRequiresEvidenceSelection"
                       :loading="actionLoading"
                       @save-review="handleSaveReviewOpinion"
-                      @return-correction="handleReturnCorrection"
+                      @return-correction="() => handleReturnCorrection()"
                       @save-and-return="handleSaveAndReturnCorrection"
                       @adopt-ai="handleAdoptAiSuggestion"
                       @reject-ai="handleRejectAiSuggestion"
@@ -6803,6 +6790,7 @@ onBeforeUnmount(() => {
         @retry="handleRetryReportDetail"
         @save="handleSaveReportDetail"
         @transition="handleTransitionReport"
+        @download="runDownload"
       />
 
       <NdtDetailDrawer
@@ -6818,8 +6806,9 @@ onBeforeUnmount(() => {
         :detail="archiveDetail"
         :loading="archiveDetailLoading"
         :issue="archiveDetailError"
+        :downloading="actionLoading"
         @preview="handlePreviewArchiveUrl"
-        @download="handleDownloadUrl"
+        @download="handleDownloadArchiveItem"
         @open-export-task="handleOpenExportTask"
         @retry="handleRetryArchiveDetail"
       />
@@ -6829,7 +6818,8 @@ onBeforeUnmount(() => {
         :task="exportTask"
         :loading="exportTaskLoading"
         :issue="exportTaskError"
-        @download="handleDownloadUrl"
+        :downloading="actionLoading"
+        @download="handleDownloadExport"
         @retry="handleRetryExportTask"
       />
 

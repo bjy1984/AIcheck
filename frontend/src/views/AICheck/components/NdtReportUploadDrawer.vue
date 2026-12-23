@@ -48,15 +48,17 @@ const uploadRef = ref<UploadInstance>()
 let nextUploadUid = Date.now()
 const nextUploadFileId = () => ++nextUploadUid
 const selectedFile = ref<File>()
+// 检测比例、执行标准、检测结论都不预填：这三项要写进正式报告，预填「II级合格」
+// 等于替检测人员下结论，照抄提交也不会有任何提示（2026-12-23 审计第 3 批）。
 const form = reactive({
   reportNo: '',
   entrustNo: '',
   method: 'RT' as NdtFilm['method'],
-  detectionRatio: '10%',
-  standardCode: 'NB/T 47013.2-2015',
+  detectionRatio: '',
+  standardCode: '',
   evaluatorName: '',
   reviewerName: '',
-  conclusion: 'II级合格',
+  conclusion: '',
   relatedFilmIds: [] as string[]
 })
 
@@ -78,11 +80,11 @@ const reset = () => {
   form.reportNo = ''
   form.entrustNo = ''
   form.method = 'RT'
-  form.detectionRatio = '10%'
-  form.standardCode = 'NB/T 47013.2-2015'
+  form.detectionRatio = ''
+  form.standardCode = ''
   form.evaluatorName = ''
   form.reviewerName = ''
-  form.conclusion = 'II级合格'
+  form.conclusion = ''
   form.relatedFilmIds = []
   selectedFile.value = undefined
   uploadRef.value?.clearFiles()
@@ -111,9 +113,6 @@ const handleMethodChange = (method: NdtFilm['method']) => {
   if (method !== 'RT') {
     form.relatedFilmIds = []
     form.detectionRatio = ''
-  } else {
-    form.detectionRatio ||= '10%'
-    form.standardCode ||= 'NB/T 47013.2-2015'
   }
 }
 

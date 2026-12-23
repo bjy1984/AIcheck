@@ -347,19 +347,38 @@ def main() -> int:
 
     # ---------------- inspection：审查意见 / 退回补正 ----------------
     print("\n== inspection：审查意见 / 退回补正 ==")
+    # 照页面实际送的来：节点包里已确认的证据，页面会自动全部勾上，保存和退回都带着它们。
+    # 原来探针两个请求都不带证据，每晚全绿；而页面带了，生产 213 个可退回的节点里
+    # 92 个必然被拒（2026-12-23 审计第 3 批 P0-1）。
+    package = api(f"/api/projects/{pid}/nodes/{node_id}/package", "inspection").get("data") or {}
+    ticked = [
+        str(item.get("id"))
+        for item in package.get("nodeEvidenceLinks") or []
+        if item.get("manualStatus") == "confirmed" and item.get("id")
+    ]
+    if binding_id:
+        record("人工挂载提交后有已确认证据可勾选", bool(ticked), f"{len(ticked)} 条")
+    opinion_text = "写操作审计探针：需补正（探针写入，随项目一并删除）"
     op = api(
         f"/api/projects/{pid}/inspection/nodes/{node_id}/review-opinions",
         "inspection",
-        {"result": "需补正", "opinion": "写操作审计探针：需补正（探针写入，随项目一并删除）"},
+        {"result": "需补正", "opinion": opinion_text, "evidenceLinkIds": ticked},
     )
-    expect_ok("inspection 保存审查意见", op)
+    expect_ok("inspection 保存审查意见（带勾选的证据）", op)
 
+    # 「保存并退回补正」：结论和退回在同一个请求里
     rc = api(
         f"/api/projects/{pid}/inspection/nodes/{node_id}/actions/return-correction",
         "inspection",
-        {"reason": "写操作审计：退回补正探针", "bindingIds": [binding_id] if binding_id else []},
+        {
+            "mode": "return_correction",
+            "opinion": opinion_text,
+            "reason": opinion_text,
+            "bindingIds": [binding_id] if binding_id else [],
+            "evidenceLinkIds": ticked,
+        },
     )
-    expect_ok("inspection 退回补正", rc)
+    expect_ok("inspection 保存并退回补正（带勾选的证据）", rc)
 
     expect_denied(
         "越权判据：inspection 不能建项目",

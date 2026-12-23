@@ -288,6 +288,7 @@ from libs.reasoning_budget import (
     conversation_max_output_tokens,
     output_budget_exhausted_by_reasoning,
 )
+from libs.report_exports import downloadable_report_export_id
 from libs.request_profile import request_profile
 from libs.requirements_summary_view import overview_node_view, slim_requirements_summary
 from libs.review_conversation_blocks import review_message_source_references
@@ -332,6 +333,7 @@ from libs.review_orchestrator.llm_tool_schemas import (
 )
 from libs.review_orchestrator.runtime_tools import dispatch_runtime_tool, runtime_tool_catalog
 from libs.review_reasoning_transcript import append_reasoning_turn, reasoning_block
+from libs.review_selection import returnable_submission, validate_evidence_selection
 from libs.review_tools import compile_node_tool_plan, execute_node_tool_plan
 from libs.rule_scope import same_rule_scope
 from libs.rule_version_helpers import rule_version_sort_key
@@ -2643,28 +2645,68 @@ def validate_node_evidence_selection(
     evidence_ids: Any,
     *,
     require_non_empty: bool = False,
+    allow_whole_file: bool = False,
 ) -> dict[str, Any]:
-    requested = compact_id_list(evidence_ids)
-    scope = confirmed_node_evidence_scope(project_id, node_id)
-    allowed = set(scope["allowedEvidenceIds"])
-    invalid = [item for item in requested if item not in allowed]
-    accepted = [item for item in requested if item in allowed]
-    missing_required_selection = require_non_empty and not accepted
-    return {
-        "schemaVersion": "node-evidence-selection-validation-v1",
-        "passed": not invalid and not missing_required_selection,
-        "acceptedEvidenceLinkIds": accepted,
-        "invalidEvidenceLinkIds": invalid,
-        "requiresEvidenceSelection": missing_required_selection,
-        "availableEvidenceLinkIds": scope["allowedEvidenceIds"],
-        "confirmedNodeEvidenceCount": scope["confirmedCount"],
-        "message": (
-            "请选择当前节点已确认的证据。"
-            if missing_required_selection
-            else "存在不属于当前节点 confirmed 证据范围的引用。"
-            if invalid
-            else "证据引用校验通过。"
+    return validate_evidence_selection(
+        compact_id_list(evidence_ids),
+        scope=confirmed_node_evidence_scope(project_id, node_id),
+        node_links=node_evidence_links_for_node(repo, project_id, node_id),
+        require_non_empty=require_non_empty,
+        allow_whole_file=allow_whole_file,
+    )
+
+
+def new_review_opinion(
+    request: Request,
+    project_id: str,
+    node_id: int,
+    *,
+    result: str,
+    opinion_text: str,
+    evidence_validation: dict[str, Any],
+    readiness: dict[str, Any],
+    basis: Any = None,
+    risk_level: str = "低",
+) -> dict[str, Any]:
+    """一条人工审查意见。「保存结论」和「保存并退回补正」用同一份，字段不会一多一少。"""
+    latest_ai_run = next(
+        (
+            item
+            for item in repo.state.get("ai_runs", [])
+            if item.get("projectId") == project_id and int(item.get("nodeId") or 0) == int(node_id)
         ),
+        None,
+    )
+    ai_suggested_result = (
+        compact_plain_text((latest_ai_run.get("suggestion") or {}).get("result"), 40) if latest_ai_run else None
+    )
+    # AI 建议用展示词（建议不符合…），人工结论用业务词（需补正…）；先归一到同一套
+    # 词汇再比较，否则只有恰好同名的「证据不足」才可能被判定为推翻。
+    ai_equivalent_result = (
+        AI_SUGGESTION_TO_OPINION_RESULT.get(ai_suggested_result, ai_suggested_result) if ai_suggested_result else None
+    )
+    return {
+        "id": f"OPN-{uuid4().hex[:8].upper()}",
+        "projectId": project_id,
+        "nodeId": node_id,
+        "result": result,
+        "opinion": opinion_text,
+        "basis": basis,
+        "riskLevel": risk_level,
+        "closeStatus": "未关闭",
+        "evidenceLinkIds": evidence_validation["acceptedEvidenceLinkIds"],
+        "readinessSnapshot": readiness,
+        "evidenceValidation": evidence_validation,
+        "businessRuleVersion": business_rule_version_for_node(project_id, node_id),
+        "reviewerName": request_actor_name(request),
+        "aiRunId": latest_ai_run.get("id") if latest_ai_run else None,
+        "aiSuggestedResult": ai_suggested_result,
+        "overriddenFromAi": bool(
+            ai_equivalent_result
+            and ai_equivalent_result in REVIEW_OPINION_NODE_STATUS
+            and ai_equivalent_result != result
+        ),
+        "createdAt": server_time(),
     }
 
 
@@ -13154,6 +13196,7 @@ def save_review_opinion(request: Request, project_id: str, node_id: int, body: d
             node_id,
             body.get("evidenceLinkIds") or [],
             require_non_empty=result == "满足要求",
+            allow_whole_file=True,
         )
         if not evidence_validation["passed"]:
             return fail(
@@ -13169,49 +13212,10 @@ def save_review_opinion(request: Request, project_id: str, node_id: int, body: d
                 message="仍有 pending 或 missing 资料证据，不能保存“满足要求”审查意见。",
                 data={"evidenceReadiness": readiness, "evidenceValidation": evidence_validation},
             )
-        latest_ai_run = next(
-            (
-                item
-                for item in repo.state.get("ai_runs", [])
-                if item.get("projectId") == project_id and int(item.get("nodeId") or 0) == int(node_id)
-            ),
-            None,
+        opinion = new_review_opinion(
+            request, project_id, node_id, result=result, opinion_text=opinion_text, evidence_validation=evidence_validation,
+            readiness=readiness, basis=body.get("basis"), risk_level=body.get("riskLevel", "低"),
         )
-        ai_suggested_result = (
-            compact_plain_text((latest_ai_run.get("suggestion") or {}).get("result"), 40)
-            if latest_ai_run
-            else None
-        )
-        # AI 建议用展示词（建议不符合…），人工结论用业务词（需补正…）；先归一到同一套
-        # 词汇再比较，否则只有恰好同名的「证据不足」才可能被判定为推翻。
-        ai_equivalent_result = (
-            AI_SUGGESTION_TO_OPINION_RESULT.get(ai_suggested_result, ai_suggested_result)
-            if ai_suggested_result
-            else None
-        )
-        opinion = {
-            "id": f"OPN-{uuid4().hex[:8].upper()}",
-            "projectId": project_id,
-            "nodeId": node_id,
-            "result": result,
-            "opinion": opinion_text,
-            "basis": body.get("basis"),
-            "riskLevel": body.get("riskLevel", "低"),
-            "closeStatus": "未关闭",
-            "evidenceLinkIds": evidence_validation["acceptedEvidenceLinkIds"],
-            "readinessSnapshot": readiness,
-            "evidenceValidation": evidence_validation,
-            "businessRuleVersion": business_rule_version_for_node(project_id, node_id),
-            "reviewerName": request_actor_name(request),
-            "aiRunId": latest_ai_run.get("id") if latest_ai_run else None,
-            "aiSuggestedResult": ai_suggested_result,
-            "overriddenFromAi": bool(
-                ai_equivalent_result
-                and ai_equivalent_result in REVIEW_OPINION_NODE_STATUS
-                and ai_equivalent_result != result
-            ),
-            "createdAt": server_time(),
-        }
         repo.state["review_opinions"].insert(0, opinion)
         next_status = REVIEW_OPINION_NODE_STATUS[result]
         repo.set_node_status(project_id, node_id, next_status)
@@ -13221,7 +13225,7 @@ def save_review_opinion(request: Request, project_id: str, node_id: int, body: d
             opinion["id"],
             project_id=project_id,
             node_id=int(node_id),
-            before={"aiRunId": opinion["aiRunId"], "aiSuggestedResult": ai_suggested_result},
+            before={"aiRunId": opinion["aiRunId"], "aiSuggestedResult": opinion["aiSuggestedResult"]},
             after={"result": result, "nextStatus": next_status, "overriddenFromAi": opinion["overriddenFromAi"]},
         )
         notifications.node_concluded(repo.state, project_id=project_id, node_id=int(node_id), result=result, node_name=str((repo.node(project_id, node_id) or {}).get("name") or ""))
@@ -13524,20 +13528,13 @@ def return_correction(request: Request, project_id: str, node_id: int, body: dic
         source_submission = None
         supplement_requirements: list[dict[str, Any]] = []
         if mode == "return_correction":
-            matching_submissions = sorted(
-                (
-                    item
-                    for item in repo.state.get("submissions", [])
-                    if item.get("projectId") == project_id
-                    and set(binding_ids).issubset({str(value) for value in item.get("bindingIds") or []})
-                    and not set(binding_ids) & {str(value) for value in item.get("withdrawnBindingIds") or []}
-                ),
-                key=lambda item: str(item.get("submittedAt") or ""),
-                reverse=True,
+            source_submission, withdrawn = returnable_submission(
+                repo.state.get("submissions", []), project_id, [binding_by_id[item] for item in binding_ids],
+                document_ids_of=submission_record_document_ids,
             )
-            if not matching_submissions:
-                return fail(errors.CONFLICT, request, message="所选资料没有可退回的有效提交记录。")
-            source_submission = matching_submissions[0]
+            if withdrawn:
+                names = "、".join(f"《{item.get('fileName') or item.get('id')}》" for item in withdrawn[:3])
+                return fail(errors.CONFLICT, request, message=f"{names}的提交已经撤回，不能退回。")
         else:
             if binding_ids:
                 return fail(errors.VALIDATION_ERROR, request, message="补充资料模式不能携带待退回资料。")
@@ -13588,34 +13585,18 @@ def return_correction(request: Request, project_id: str, node_id: int, body: dic
             project_id,
             node_id,
             body.get("evidenceLinkIds") or [],
-            require_non_empty=False,
+            allow_whole_file=True,
         )
         if not evidence_validation["passed"]:
             return fail(errors.VALIDATION_ERROR, request, message=evidence_validation["message"])
         returned_at = server_time()
         opinion = None
         if opinion_text:
-            latest_ai_run = next(
-                (
-                    item
-                    for item in repo.state.get("ai_runs", [])
-                    if item.get("projectId") == project_id and int(item.get("nodeId") or 0) == int(node_id)
-                ),
-                None,
+            opinion = new_review_opinion(
+                request, project_id, node_id, result="需补正", opinion_text=opinion_text,
+                evidence_validation=evidence_validation, readiness=build_node_evidence_readiness(repo, project_id, node_id),
+                risk_level="中",
             )
-            opinion = {
-                "id": f"OPN-{uuid4().hex[:8].upper()}",
-                "projectId": project_id,
-                "nodeId": node_id,
-                "result": "需补正",
-                "opinion": opinion_text,
-                "riskLevel": "中",
-                "closeStatus": "未关闭",
-                "evidenceLinkIds": evidence_validation["acceptedEvidenceLinkIds"],
-                "reviewerName": request_actor_name(request),
-                "aiRunId": latest_ai_run.get("id") if latest_ai_run else None,
-                "createdAt": returned_at,
-            }
         rectification = {
             "id": f"REC-{uuid4().hex[:8].upper()}",
             "projectId": project_id,
@@ -13934,16 +13915,18 @@ def generate_report_review(request: Request, project_id: str, node_id: int, body
             node_id,
             latest_opinion.get("evidenceLinkIds") or [],
             require_non_empty=True,
+            allow_whole_file=True,
         )
         if not evidence_validation["passed"]:
             return fail(
                 errors.CONFLICT,
                 request,
-                message="人工审查意见的证据引用未通过 confirmed-only 校验，不能生成报告。",
+                message=f"审查意见引用的证据不能用于报告：{evidence_validation['message']}",
                 data={"evidenceValidation": evidence_validation, "reviewOpinionId": latest_opinion.get("id")},
             )
         scope = confirmed_node_evidence_scope(project_id, node_id)
-        evidence_ids = evidence_validation["acceptedEvidenceLinkIds"]
+        # 报告正文只引用能定位到页码的证据；整份资料留在 sourceValidation 里备查
+        evidence_ids = evidence_validation["locatableEvidenceLinkIds"]
         scoped_evidence = [
             item
             for item in scope["evidenceLinks"]
@@ -14055,6 +14038,7 @@ def report_detail(request: Request, project_id: str, report_id: str):
             "evidenceValidation": report_evidence_validation(report),
             "reviewTrail": report_review_trail(report),
             "versionHistory": report_version_history(report),
+            "downloadExportId": downloadable_report_export_id(repo.state, report),
         },
         request,
     )
@@ -16545,6 +16529,7 @@ def create_review_finding(
             node_id,
             body.get("evidenceLinkIds") or [],
             require_non_empty=source == "ai",
+            allow_whole_file=True,
         )
         if not evidence_validation["passed"]:
             return fail(
@@ -16619,6 +16604,7 @@ def accept_review_finding(
             node_id,
             body.get("evidenceLinkIds") or finding.get("evidenceLinkIds") or [],
             require_non_empty=result == "满足要求",
+            allow_whole_file=True,
         )
         if not evidence_validation["passed"]:
             return fail(

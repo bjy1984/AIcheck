@@ -391,6 +391,16 @@ sync_frontend() {
     fi
   done
   [ "$missing" = 0 ] || exit 1
+
+  # 报告和归档包的下载地址是 /exports/...，要转给对象存储。漏了这条转发，
+  # 回的是网站首页（200 + HTML），用户下到一个打不开的「报告.pdf」（2026-12-23）。
+  # 不带签名去要，对象存储会回 403 的 XML；只要不是 HTML 就说明转到了。
+  local export_type
+  export_type="$(ssh "$HOST" "curl -s --max-time 10 -o /dev/null -w '%{content_type}' http://127.0.0.1:${GATEWAY_PORT}/exports/deploy-check")"
+  case "$export_type" in
+    ""|text/html*) echo "  ✗ /exports/ 没有转到对象存储（${export_type:-无响应}），报告下载会失败" >&2; exit 1 ;;
+    *) echo "  ✓ /exports/ 转到对象存储" ;;
+  esac
 }
 
 verify() {

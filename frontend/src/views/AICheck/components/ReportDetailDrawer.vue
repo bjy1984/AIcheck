@@ -43,6 +43,8 @@ const emit = defineEmits<{
   retry: []
   save: [payload: { sections: ReportSection[]; remark?: string }]
   transition: [status: '复核完成' | '已签发']
+  /** 签发、归档后的正式文件：导出任务编号和文件名。 */
+  download: [exportId: string, fileName: string]
 }>()
 
 const visible = computed({
@@ -215,6 +217,15 @@ const evidenceOptionLabel = (evidence: EvidenceLink) =>
           <ElTag :type="getStatusTagType(report.status)" effect="plain">
             {{ report.status }}
           </ElTag>
+          <ElButton
+            v-if="detail.downloadExportId"
+            type="primary"
+            plain
+            :loading="saving"
+            @click="emit('download', detail.downloadExportId, `${report.title}.pdf`)"
+          >
+            下载报告
+          </ElButton>
           <ElButton v-if="canEdit && !isEditing" type="primary" plain @click="startEdit">
             编辑报告
           </ElButton>

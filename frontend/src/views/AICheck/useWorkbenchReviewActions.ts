@@ -34,7 +34,6 @@ export type WorkbenchReviewActionsContext = {
   pendingCorrectionFinding: Ref<WorkbenchAiFinding | undefined>
   etag: () => string | undefined
   submittedBindingIds: () => string[]
-  evidenceLinkIds: () => string[]
   ensureWritableNode: () => boolean
   confirmIrreversibleAction: (options: {
     title: string
@@ -222,21 +221,33 @@ export const useWorkbenchReviewActions = (ctx: WorkbenchReviewActionsContext) =>
     ElMessage.info('已把这条发现写进右侧「补正要求」，核对后点「保存并退回补正」')
   }
 
-  const handleReturnCorrection = async () => {
-    if (!ctx.ensureWritableNode()) return
+  /**
+   * 退回补正。带 opinion 就是「保存并退回补正」：结论和退回在同一个请求里，要么都成、
+   * 要么都不成。原来分两次请求，第二次失败时节点已经是「需补正」、建设方看到「监检已退回」，
+   * 施工方却什么都没收到。
+   *
+   * 证据只带勾上的那几条：原来不管勾没勾都把整个节点的证据送出去，
+   * 里面只要有一条没确认或不能定位，整次退回就被拒（2026-12-23 审计第 3 批）。
+   */
+  const handleReturnCorrection = async (opinion?: string): Promise<boolean> => {
+    if (!ctx.ensureWritableNode()) return false
     if (!ctx.correctionReason.value.trim()) {
       ElMessage.warning('请填写退回补正原因')
-      return
+      return false
     }
     const submittedBindingIds = ctx.submittedBindingIds()
     if (!submittedBindingIds.length) {
-      ElMessage.warning('当前节点没有可退回的已提交资料')
-      return
+      ElMessage.warning(
+        opinion
+          ? '当前节点没有可退回的已提交资料，结论还没有保存。可以点「只保存结论，先不退回」。'
+          : '当前节点没有可退回的已提交资料'
+      )
+      return false
     }
     const projectId = ctx.activeProjectId.value
     const nodeId = ctx.activeNodeId.value
     const reason = ctx.correctionReason.value.trim()
-    const evidenceLinkIds = [...ctx.evidenceLinkIds()]
+    const evidenceLinkIds = [...ctx.selectedReviewEvidenceIds.value]
     const pending = ctx.pendingCorrectionFinding.value
     const etag = ctx.etag()
     const isCurrent = () =>
@@ -246,7 +257,7 @@ export const useWorkbenchReviewActions = (ctx: WorkbenchReviewActionsContext) =>
       message: `将退回 ${submittedBindingIds.length} 份已提交资料并通知施工方整改，节点状态转为「需补正」。确认退回？`,
       confirmText: '确认退回'
     })
-    if (!confirmed || !isCurrent()) return
+    if (!confirmed || !isCurrent()) return false
     ctx.actionLoading.value = true
     try {
       const res = await returnCorrectionApi(
@@ -254,6 +265,7 @@ export const useWorkbenchReviewActions = (ctx: WorkbenchReviewActionsContext) =>
         nodeId,
         {
           reason,
+          ...(opinion ? { mode: 'return_correction' as const, opinion } : {}),
           bindingIds: submittedBindingIds,
           evidenceLinkIds,
           sourceFindingIds: pending ? [pending.id] : undefined,
@@ -261,14 +273,19 @@ export const useWorkbenchReviewActions = (ctx: WorkbenchReviewActionsContext) =>
         },
         { etag }
       )
-      if (!isCurrent()) return
+      if (!isCurrent()) return Boolean(res)
       if (!res) {
-        ctx.showActionError('退回补正失败，请检查补正原因和节点权限。')
-        return
+        ctx.showActionError(
+          opinion
+            ? '退回补正失败，结论也没有保存，请重试。'
+            : '退回补正失败，请检查补正原因和节点权限。'
+        )
+        return false
       }
-      ElMessage.success('已退回施工方补正')
+      ElMessage.success(opinion ? '结论已保存，资料已退回施工方补正' : '已退回施工方补正')
       ctx.pendingCorrectionFinding.value = undefined
       await ctx.loadProjectBundle()
+      return true
     } finally {
       ctx.actionLoading.value = false
     }

@@ -19,11 +19,12 @@ const props = defineProps<{
   task?: ExportTask
   loading: boolean
   issue?: string
+  downloading?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
-  download: [url: string]
+  download: [task: ExportTask]
   retry: []
 }>()
 
@@ -109,7 +110,7 @@ const taskIssue = computed(() => {
         :closable="false"
         show-icon
         title="只读导出任务"
-        description="该任务只生成预览或下载地址，不会修改项目资料、报告或归档状态。"
+        description="点下面的「下载文件」保存到本机，不会修改项目资料、报告或归档状态。"
       />
 
       <ElAlert
@@ -136,9 +137,6 @@ const taskIssue = computed(() => {
         <ElDescriptionsItem v-if="task.manifestHash" label="清单哈希">
           <span class="download-url">{{ task.manifestHash }}</span>
         </ElDescriptionsItem>
-        <ElDescriptionsItem label="下载地址">
-          <span class="download-url">{{ task.downloadUrl || '-' }}</span>
-        </ElDescriptionsItem>
         <ElDescriptionsItem v-if="task.errorMessage" label="失败原因">
           {{ task.errorMessage }}
         </ElDescriptionsItem>
@@ -148,7 +146,8 @@ const taskIssue = computed(() => {
         type="primary"
         class="download-button"
         :disabled="!task.downloadUrl || task.status !== '可下载'"
-        @click="emit('download', task.downloadUrl!)"
+        :loading="downloading"
+        @click="emit('download', task)"
       >
         下载文件
       </ElButton>

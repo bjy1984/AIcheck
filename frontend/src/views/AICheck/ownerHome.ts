@@ -69,7 +69,10 @@ const shortDate = (value?: string) => {
   return match ? `${match[1]}-${match[2]}` : String(value || '')
 }
 
-/** 被退回的节点排最前；退回原因取监检退回时写的那句（来自「退回补正」消息）。 */
+/**
+ * 需补正的节点排最前；退回原因取监检退回时写的那句（来自「退回补正」消息）。
+ * 没有这条消息时不说「已退回」：监检可以只存结论、先不退回，施工方那边还什么都没收到。
+ */
 export const ownerAttentionNodes = (nodes: ProjectTreeNode[], messages: MessageItem[]) =>
   nodes
     .filter((node) => ownerBucket(String(node.status || '')) === 'correction')
@@ -79,7 +82,7 @@ export const ownerAttentionNodes = (nodes: ProjectTreeNode[], messages: MessageI
       )
       return {
         node,
-        reason: note?.content ? `监检退回：${note.content}` : '监检已退回，等施工方补正',
+        reason: note?.content ? `监检退回：${note.content}` : '监检认为资料需要补正',
         at: shortDate(note?.createdAt)
       }
     })

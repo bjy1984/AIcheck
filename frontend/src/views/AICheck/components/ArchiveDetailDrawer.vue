@@ -13,6 +13,7 @@ import {
   ElTag
 } from 'element-plus'
 import type { ArchiveItemDetailPayload } from '@/api/aicheck'
+import type { ArchiveItem } from '@/types/aicheck'
 import { getStatusTagType } from './status'
 
 const props = defineProps<{
@@ -20,12 +21,13 @@ const props = defineProps<{
   detail?: ArchiveItemDetailPayload
   loading: boolean
   issue?: string
+  downloading?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   preview: [url: string]
-  download: [url: string]
+  download: [item: ArchiveItem]
   openExportTask: [exportId: string]
   retry: []
 }>()
@@ -82,7 +84,8 @@ const visible = computed({
         <ElButton
           type="primary"
           :disabled="!detail.download?.url"
-          @click="emit('download', detail.download!.url)"
+          :loading="downloading"
+          @click="emit('download', detail.item)"
         >
           下载
         </ElButton>

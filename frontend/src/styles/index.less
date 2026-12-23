@@ -348,6 +348,24 @@ body,
   }
 }
 
+// 下拉清单的宽度跟着最长的选项走。选项比屏幕还宽时会把整页撑宽，
+// 手机上选一次环节，页面就往左跑掉一大截（2026-12-23 实测 375 宽的屏幕被撑到 1312）。
+.el-select__popper.el-popper {
+  max-width: calc(100vw - 24px);
+}
+
+@media (max-width: 768px) {
+  // 收窄之后长名称会被截断，改成换行，看得全才选得对
+  .el-select__popper .el-select-dropdown__item {
+    height: auto;
+    min-height: 40px;
+    padding-top: 8px;
+    padding-bottom: 8px;
+    line-height: 1.5;
+    white-space: normal;
+  }
+}
+
 @media (max-width: 900px) {
   :where(.admin-page, .knowledge-page, .aicheck-static-viewport, .fde-console, .generic-workbench)
     :where(

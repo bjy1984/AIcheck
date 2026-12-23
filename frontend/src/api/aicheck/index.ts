@@ -1032,6 +1032,8 @@ export type ReportDetailPayload = {
   evidenceLinks: EvidenceLink[]
   evidenceScope?: ReportEvidenceScope
   evidenceValidation?: ReportEvidenceValidation
+  /** 签发或归档后可以下载的正式文件（导出任务编号）；还没导出时为空。 */
+  downloadExportId?: string | null
   reviewTrail: Array<{
     title: string
     actorName: string
@@ -4137,6 +4139,11 @@ export const getExportTaskApi = (
   exportId: string
 ): Promise<IResponse<ExportTaskPayload>> => {
   return request.get({ url: `/api/projects/${projectId}/export-tasks/${exportId}` })
+}
+
+/** 导出任务、归档资料的签名下载地址（30 分钟有效）。每次下载现取，不要存着用。 */
+export const getSignedFileUrlApi = (fileId: string): Promise<IResponse<SignedUrlPayload>> => {
+  return request.get({ url: `/api/downloads/${encodeURIComponent(fileId)}/signed-url` })
 }
 
 export const getReportDetailApi = (

@@ -80,7 +80,7 @@ watch(
   <ElDialog
     v-model="visible"
     :title="mode === 'view' ? '查看监检意见' : '补正详情与反馈'"
-    width="820px"
+    width="min(820px, calc(100vw - 24px))"
     append-to-body
   >
     <template v-if="node">

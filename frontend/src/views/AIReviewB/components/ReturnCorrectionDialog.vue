@@ -111,7 +111,7 @@ const submit = () => {
   <ElDialog
     :model-value="modelValue"
     :title="title"
-    width="620px"
+    width="min(620px, calc(100vw - 24px))"
     destroy-on-close
     @update:model-value="emit('update:modelValue', $event)"
   >

@@ -190,7 +190,12 @@ watch(
 </script>
 
 <template>
-  <ElDialog v-model="visible" title="提交批次" width="860px" append-to-body>
+  <ElDialog
+    v-model="visible"
+    title="提交批次"
+    width="min(860px, calc(100vw - 24px))"
+    append-to-body
+  >
     <template v-if="packageData">
       <ElDescriptions :column="2" border class="node-summary">
         <ElDescriptionsItem label="当前节点">

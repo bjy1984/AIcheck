@@ -51,10 +51,12 @@ const currentLocale = computed(() => localeStore.currentLocale)
 </script>
 
 <template>
+  <!-- 提示最多同时 5 条，内容相同的合并计数。原来 max 是 1：前一条还没消失时，
+       后面的提示会被直接丢掉，「已保存」之后紧跟的失败原因用户根本看不到。 -->
   <ElConfigProvider
     :namespace="variables.elNamespace"
     :locale="currentLocale.elLocale"
-    :message="{ max: 1 }"
+    :message="{ max: 5, grouping: true }"
     :size="size"
   >
     <slot></slot>

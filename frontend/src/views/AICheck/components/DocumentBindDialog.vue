@@ -137,7 +137,12 @@ watch(
 </script>
 
 <template>
-  <ElDialog v-model="visible" :title="dialogTitle" width="760px" append-to-body>
+  <ElDialog
+    v-model="visible"
+    :title="dialogTitle"
+    width="min(760px, calc(100vw - 24px))"
+    append-to-body
+  >
     <template v-if="packageData && projectFiles.length">
       <ElDescriptions :column="2" border class="node-summary">
         <ElDescriptionsItem label="当前节点">

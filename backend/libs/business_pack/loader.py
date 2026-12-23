@@ -846,7 +846,25 @@ def role_default_node_map(pack: dict[str, Any] | None = None) -> dict[str, int]:
     }
 
 
-def build_project_tree(project_id: str, pack: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+NEW_NODE_STATUS = "待提交"
+
+
+def _starting_progress(template: dict[str, Any], *, demo: bool) -> dict[str, int]:
+    total = len(template.get("requiredMaterials") or []) or 1
+    if demo:
+        return template.get("requiredProgress") or {"done": int(template.get("requiredDone", 0)), "total": total}
+    return {"done": 0, "total": int((template.get("requiredProgress") or {}).get("total") or total)}
+
+
+def build_project_tree(
+    project_id: str, pack: dict[str, Any] | None = None, *, demo: bool = False
+) -> list[dict[str, Any]]:
+    """项目的节点清单。新项目还没有任何资料，每个节点都从「待提交」、0 份资料开始。
+
+    业务包模板里的 defaultStatus / fileCount / requiredProgress 是给演示项目摆样子用的
+    （节点 16「需补正」、24「待人工确认」、40「待审查」），只有 demo=True 才采用。真项目原来
+    也照抄，一建好就像已经办过、被退回过（2026-12-23 审计第 3 批 P1-4）。
+    """
     source = pack or default_business_pack()
     nodes = []
     for template in source["nodeTemplates"]:
@@ -864,10 +882,9 @@ def build_project_tree(project_id: str, pack: dict[str, Any] | None = None) -> l
                 "name": template["name"],
                 "groupName": template["groupName"],
                 "inspectionType": template["inspectionType"],
-                "status": template["defaultStatus"],
-                "fileCount": int(template.get("fileCount", node_id % 5)),
-                "requiredProgress": template.get("requiredProgress")
-                or {"done": int(template.get("requiredDone", 0)), "total": len(template.get("requiredMaterials") or []) or 1},
+                "status": template["defaultStatus"] if demo else NEW_NODE_STATUS,
+                "fileCount": int(template.get("fileCount", node_id % 5)) if demo else 0,
+                "requiredProgress": _starting_progress(template, demo=demo),
                 "actions": list(template.get("actions") or ["project:view", "file:bind"]),
                 "revision": 1,
             }

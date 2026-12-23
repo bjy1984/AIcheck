@@ -270,12 +270,17 @@ const bindingForProjectFile = (file: NodePackagePayload['projectFiles'][number])
   file.bindings?.[0] ||
   bindings.value.find((item) => item.documentId === file.id)
 
+const nodeNames = computed(
+  () => new Map((props.projectNodes || []).map((node) => [Number(node.nodeId), node.name]))
+)
+/** 环节名取资料自己挂的那个节点。原来拿当前选中的节点顶替，会写成「25. 设计单位资质」。 */
 const getRelationNodeText = (fileBindings?: typeof bindings.value) => {
   if (!fileBindings?.length) return '未关联审核环节'
   return fileBindings
-    .map(
-      (binding) => `${binding.nodeId}. ${binding.requirementName || props.node?.name || '审核环节'}`
-    )
+    .map((binding) => {
+      const name = binding.requirementName || nodeNames.value.get(Number(binding.nodeId))
+      return `${binding.nodeId}. ${name || '审核环节'}`
+    })
     .join('；')
 }
 

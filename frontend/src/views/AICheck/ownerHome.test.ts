@@ -57,7 +57,7 @@ const withReason = ownerAttentionNodes(nodes, [
 assert.equal(withReason.length, 1)
 assert.equal(withReason[0].reason, '监检退回：质量证明书缺少钢印页')
 assert.equal(withReason[0].at, '06-25')
-assert.equal(ownerAttentionNodes(nodes, [])[0].reason, '监检已退回，等施工方补正')
+assert.equal(ownerAttentionNodes(nodes, [])[0].reason, '监检认为资料需要补正')
 
 // 最新动态：有发给建设方的消息就用消息，按时间倒序取前三条
 const feed = ownerFeed(

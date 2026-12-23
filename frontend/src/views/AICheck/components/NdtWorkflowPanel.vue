@@ -119,9 +119,10 @@ const filmForm = reactive({
   filmPackageNo: '',
   imageFileName: '',
   testDate: '',
-  detectionRatio: '100%',
-  standardCode: 'NB/T 47013.2-2015',
-  evaluationLevel: 'Ⅱ级',
+  // 比例、标准、评定级别由检测人员填：预填会被当成检测结果提交
+  detectionRatio: '',
+  standardCode: '',
+  evaluationLevel: '',
   evaluatorName: '',
   reviewerName: ''
 })
@@ -406,10 +407,10 @@ const handleRectifyNdt = async (rectificationId?: string) => {
           <ElInput v-model="filmForm.detectionRatio" placeholder="例如 100%" />
         </ElFormItem>
         <ElFormItem label="执行标准">
-          <ElInput v-model="filmForm.standardCode" />
+          <ElInput v-model="filmForm.standardCode" placeholder="例如 NB/T 47013.2-2015" />
         </ElFormItem>
         <ElFormItem label="评定级别">
-          <ElInput v-model="filmForm.evaluationLevel" />
+          <ElInput v-model="filmForm.evaluationLevel" placeholder="按评片结果填写，例如 Ⅱ级" />
         </ElFormItem>
         <ElFormItem label="检测人员">
           <ElInput v-model="filmForm.evaluatorName" />

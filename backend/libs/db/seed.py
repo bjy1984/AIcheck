@@ -165,7 +165,7 @@ def report_template_seed() -> list[dict[str, Any]]:
 def build_tree(project_id: str = PROJECT_ID) -> list[dict[str, Any]]:
     project = next((item for item in PROJECTS if item.get("id") == project_id), None)
     pack = load_business_pack(project.get("businessPackId")) if project and project.get("businessPackId") else DEFAULT_BUSINESS_PACK
-    return build_project_tree(project_id, pack)
+    return build_project_tree(project_id, pack, demo=True)
 
 
 def pack_for_project_id(project_id: str) -> dict[str, Any]:
