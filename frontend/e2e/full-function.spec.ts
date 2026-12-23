@@ -8,6 +8,8 @@
  *   cd frontend && pnpm exec playwright test e2e/full-function.spec.ts
  * 账号口令：AICHECK_E2E_PASSWORD；不设就读后端演示账号的共用口令（只对本机演示后端有效）。
  *
+ * 自动检查：.github/workflows/page-check.yml 在每次推到 main 时跑一遍。
+ *
  * 选择器只用 data-guide 锚点和看得见的文字——data-guide 由帮助面板依赖、有单测守着，
  * 比 class 名稳得多（2026-09 那批 smoke 就是死在 class 改名上）。
  */
@@ -72,7 +74,19 @@ const login = async (page: Page, role: Role) => {
   await page.getByRole('button', { name: /^登录$/ }).click()
   await page.waitForURL((url) => url.hash.includes(HOME[role]), { timeout: 20_000 })
   await page.waitForLoadState('networkidle')
+  await dismissWelcome(page)
 }
+
+/** 每个账号第一次进来都有欢迎框（清过 localStorage，所以每次登录都算第一次），先关掉才点得到页面。 */
+const dismissWelcome = async (page: Page) => {
+  const welcome = page.locator('.guide-welcome')
+  await expect(welcome).toBeVisible()
+  await welcome.getByRole('button', { name: '先自己看看' }).click()
+  await expect(welcome).toBeHidden()
+}
+
+const horizontalOverflow = (page: Page) =>
+  page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
 
 const guide = (page: Page, target: string) => page.locator(`[data-guide="${target}"]`).first()
 
@@ -93,6 +107,17 @@ test.describe('全功能验收 · 页面', () => {
     await expect(inputs.nth(1)).toHaveAttribute('type', 'password')
   })
 
+  test('UI-27 密码输错只说「账号或密码错误」', async ({ page }) => {
+    await page.goto('/#/login', { waitUntil: 'domcontentloaded' })
+    const inputs = page.locator('.auth-form .el-input__inner')
+    await expect(inputs.first()).toBeVisible({ timeout: 15_000 })
+    await inputs.nth(0).fill('contractor')
+    await inputs.nth(1).fill('not-the-password')
+    await page.getByRole('button', { name: /^登录$/ }).click()
+    await expect(page.getByText('账号或密码错误').first()).toBeVisible()
+    await expect(page.locator('.auth-form')).not.toContainText(/必填|AUTH_REQUIRED/)
+  })
+
   for (const role of Object.keys(HOME) as Role[]) {
     test(`UI-02/UI-18 ${role} 登录落到自己的工作台且无报错`, async ({ page }) => {
       const problems = watchErrors(page)
@@ -110,18 +135,46 @@ test.describe('全功能验收 · 页面', () => {
     await expect(guide(page, 'inspection-view-tabs')).toBeVisible()
   })
 
+  for (const width of [1280, 1366, 1440, 1600]) {
+    test(`UI-28 监检顶栏 ${width} 宽时按钮不被切掉`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 800 })
+      await login(page, 'inspection')
+      const cut = await guide(page, 'topbar-messages').evaluate((button) => {
+        const row = button.closest('.top-actions') as HTMLElement
+        const visible = row.getBoundingClientRect()
+        return Array.from(row.children)
+          .filter((item) => {
+            const box = item.getBoundingClientRect()
+            return box.width && (box.left < visible.left - 1 || box.right > visible.right + 1)
+          })
+          .map((item) => (item as HTMLElement).innerText.trim())
+      })
+      expect(cut, '被切掉的按钮').toEqual([])
+    })
+  }
+
+  test('UI-29 监检手机总览：每一行都看得到节点名', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 })
+    await login(page, 'inspection')
+    const names = page.locator('.station-node-name')
+    await expect(names.first()).toBeVisible()
+    const narrowest = await names.evaluateAll((items) =>
+      Math.min(...items.map((item) => item.getBoundingClientRect().width))
+    )
+    expect(narrowest).toBeGreaterThan(150)
+    expect(await horizontalOverflow(page), '375px 宽下不应横向滚动').toBeLessThanOrEqual(1)
+  })
+
   test('UI-06 施工方工作台（含手机版）', async ({ page }) => {
     await login(page, 'contractor')
-    for (const target of ['contractor-status', 'contractor-pending', 'contractor-upload']) {
+    // 「待提交」只在有待提交资料时才出现，这里看一直都在的三块
+    for (const target of ['contractor-status', 'contractor-files', 'contractor-upload']) {
       await expect(guide(page, target)).toBeVisible()
     }
     await page.setViewportSize({ width: 375, height: 812 })
     await page.reload({ waitUntil: 'networkidle' })
-    await expect(guide(page, 'contractor-pending')).toBeVisible()
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-    )
-    expect(overflow, '375px 宽下不应横向滚动').toBeLessThanOrEqual(1)
+    await expect(guide(page, 'contractor-files')).toBeVisible()
+    expect(await horizontalOverflow(page), '375px 宽下不应横向滚动').toBeLessThanOrEqual(1)
   })
 
   test('UI-07 无损工作台：意见、清单、操作入口', async ({ page }) => {
@@ -137,10 +190,17 @@ test.describe('全功能验收 · 页面', () => {
     for (const target of ['owner-progress', 'owner-nodes']) {
       await expect(guide(page, target)).toBeVisible()
     }
-    const overflow = await page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-    )
-    expect(overflow, '375px 宽下不应横向滚动').toBeLessThanOrEqual(1)
+    expect(await horizontalOverflow(page), '375px 宽下不应横向滚动').toBeLessThanOrEqual(1)
+  })
+
+  test('UI-30 详情窗口打开就有内容，不用先点分页', async ({ page }) => {
+    const openedTab = page.locator('.el-drawer:visible .el-tabs__item.is-active')
+    const openedPane = page.locator('.el-drawer:visible .el-tab-pane:visible')
+
+    await login(page, 'ndt')
+    await guide(page, 'ndt-feedback').getByRole('button', { name: '查看详情' }).first().click()
+    await expect(openedTab).toHaveText('抽查记录')
+    await expect(openedPane).toHaveCount(1)
   })
 
   for (const role of OUTSIDE) {
@@ -173,14 +233,14 @@ test.describe('全功能验收 · 页面', () => {
       const drawer = page.locator('.user-guide-drawer .guide')
       await expect(drawer).toBeVisible()
       await expect(drawer.locator('.guide-task').first()).toBeVisible()
-      // 找第一个带跳转按钮的任务：展开它，按钮名必须是「去「…」」或「打开「…」」
+      // 找第一个带跳转按钮的任务：展开它，按钮名必须说清去哪儿：「去「…」」「去节点的「…」」「打开「…」」
       const heads = drawer.locator('.guide-task-head')
       const count = await heads.count()
       for (let index = 0; index < count; index++) {
         await heads.nth(index).click()
         const jump = drawer.locator('.guide-jump:visible')
         if (await jump.count()) {
-          await expect(jump.first()).toHaveText(/^(去|打开)「.+」/)
+          await expect(jump.first()).toHaveText(/^(去|打开).*「.+」/)
           await jump.first().click()
           await expect(page.locator('.guide-spotlight').first()).toBeVisible({
             timeout: 10_000
@@ -201,6 +261,8 @@ test.describe('全功能验收 · 页面', () => {
     const prompt = dialog.getByRole('textbox', { name: '安装提示词' })
     await expect(prompt).toHaveValue(/install\.md/)
     const first = await prompt.inputValue()
+    // 链接里的有效期精确到秒：同一秒里重新生成，得到的是同一条链接
+    await page.waitForTimeout(1100)
     await dialog.getByRole('button', { name: '重新生成' }).click()
     await expect(prompt).not.toHaveValue(first)
 
@@ -224,7 +286,9 @@ test.describe('全功能验收 · 页面', () => {
     }
     for (const path of ['/admin/improvement-tasks', '/admin/audit', '/admin/institutes']) {
       await page.goto(`/#${path}`, { waitUntil: 'networkidle' })
-      await expect(page.locator('body')).not.toContainText('404')
+      // 不能查整页文字里有没有 404：图标的样式表里就有 icon-404
+      await expect(page).not.toHaveURL(/\/404/)
+      await expect(page.getByRole('heading').first()).toBeVisible()
     }
     expect(problems, problems.join('\n')).toEqual([])
   })

@@ -1,0 +1,101 @@
+# 页面检查（2026-12-23）：起一个演示后端和正式打包的前端，用真浏览器走一遍各角色的主要页面。
+#
+# e2e/full-function.spec.ts 原来只能靠人手跑，没人跑就慢慢过期：审计时 25 项有 8 项失败，
+# 全是页面改了、用例没跟上。放进这里，改了页面当次就知道。
+name: Page check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "frontend/**"
+      - "backend/apps/**"
+      - "backend/libs/**"
+      - ".github/workflows/page-check.yml"
+  push:
+    branches:
+      - main
+      - master
+      # 工作分支也跑：等进了 main 才发现页面坏了就晚了
+      - codex/lab-aicheck-workstations
+    paths:
+      - "frontend/**"
+      - "backend/apps/**"
+      - "backend/libs/**"
+      - ".github/workflows/page-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: page-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: python -m pip install -r requirements.txt
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: corepack enable && pnpm install --frozen-lockfile
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Build the production pages
+        working-directory: frontend
+        run: pnpm vite build --mode pro
+
+      # 内存里的演示数据，不连数据库；和 launch.json 的 aicheck-demo-api 是同一套开关
+      - name: Start the demo backend
+        working-directory: backend
+        env:
+          AICHECK_SQLITE_DISABLE: "true"
+          AICHECK_ENABLE_DEMO_DATA: "true"
+          AICHECK_ENABLE_DEMO_USERS: "true"
+        run: |
+          nohup python -m uvicorn apps.api.main:app --host 127.0.0.1 --port 8000 > /tmp/demo-api.log 2>&1 &
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:8000/healthz >/dev/null; then exit 0; fi
+            sleep 1
+          done
+          tail -50 /tmp/demo-api.log
+          exit 1
+
+      - name: Walk through the pages
+        working-directory: frontend
+        env:
+          AICHECK_E2E_PREVIEW: "true"
+        run: pnpm exec playwright test e2e/full-function.spec.ts
+
+      - name: Show the backend log when something failed
+        if: failure()
+        run: tail -80 /tmp/demo-api.log
+
+      # 只留截图和报错，两周后自动删；演示数据里没有真人资料
+      - name: Keep the failure screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: page-check-failures
+          path: audit-reports/e2e-remediation-acceptance/playwright-artifacts
+          retention-days: 14

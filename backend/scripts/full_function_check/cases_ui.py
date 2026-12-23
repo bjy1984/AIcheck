@@ -253,3 +253,35 @@ ui_case(
     priority="P2",
     mode="manual",
 )
+ui_case(
+    "UI-27",
+    "密码输错时的提示",
+    role="public",
+    steps=["打开 /login", "填正确的用户名和错误的口令，点登录"],
+    expected="只提示「账号或密码错误」，不出现「请补充必填信息」和错误码",
+    priority="P1",
+)
+ui_case(
+    "UI-28",
+    "监检顶栏在常见电脑宽度下不被切掉",
+    role="inspection",
+    steps=["分别用 1280、1366、1440、1600 宽打开监检工作台", "看顶栏的「待办消息」和其他按钮"],
+    expected="按钮文字完整，没有被切掉半个字",
+    priority="P2",
+)
+ui_case(
+    "UI-29",
+    "监检手机总览每一行都看得到节点名",
+    role="inspection",
+    steps=["用 375px 宽打开监检工作台", "看总览里带按钮的节点行"],
+    expected="每一行都能看到节点名；页面不横向滚动",
+    priority="P2",
+)
+ui_case(
+    "UI-30",
+    "详情窗口打开就有内容",
+    role="ndt",
+    steps=["打开无损工作台", "点监检反馈的「查看详情」"],
+    expected="窗口打开时已经选中第一个分页并显示内容，不是一片空白",
+    priority="P2",
+)
