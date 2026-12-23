@@ -206,7 +206,7 @@ _IDENTITY_KEYS = frozenset({
     "manufacturerName", "manufacturer", "testOrganization", "batchNo", "batch_no", "serialNo", "specification",
     "specificationScope", "materialGrade", "material",
 })
-_COLUMN_WORDS = re.compile(r"编号|名称|规格|材质|厂家|批号|标准")
+_COLUMN_WORDS = re.compile(r"编号|名称|规格|材质|厂家|批号|标准|炉号|牌号|件数|支数|重量|交货状态|抗拉强度|屈服强度|伸长率|尺寸公差")
 _MARKUP = re.compile(r"</?\w+[^>]*>")
 
 
@@ -279,6 +279,9 @@ def _common_document_fields(
             common[key] = salvaged
         else:
             common.pop(key)
+    # 英文栏名当成了编号（7F7270 质保书：证书编号＝「Serial No.」）：编号里总要有数字
+    for key in [key for key in common if key in _NUMBER_KEYS and not re.search(r"\d", str(common[key] or ""))]:
+        common.pop(key)
     # 已落库的旧 OCR 字段里，「生产厂家」有时是需方单位这类别的当事方。
     for key in [key for key in common if key in _MANUFACTURER_KEYS and _OTHER_PARTY.search(str(common[key]))]:
         common.pop(key)

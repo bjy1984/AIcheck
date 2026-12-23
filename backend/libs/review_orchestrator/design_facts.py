@@ -46,6 +46,7 @@ from libs.review_orchestrator.pressure_ratio_calculation import (
     pressure_ratio_conflict,
 )
 from libs.review_orchestrator.r11_facts import build_r11_business_facts
+from libs.review_orchestrator.record_applicability import leak_test_basis
 from libs.standard_timeline import standard_reference_fact
 
 DESIGN_FACT_NODES = frozenset({4, 5, 6, 7, 8, 9, 11})
@@ -522,7 +523,10 @@ def build_design_business_facts(
             pipelines,
             source={"documentVersionIds": [str(item["documentVersionId"]) for item in documents
                                            if item.get("documentType") == "design_specification"
-                                           and str(item["documentVersionId"]) in texts]},
+                                           and str(item["documentVersionId"]) in texts],
+                    # 一份设计文件都没认出来（6B15AE 节点 9 只挂了焊接工艺卡）：没写要求不能怪设计
+                    "designDocumentIdentified": any(item.get("documentType") != "design_document_other"
+                                                    and str(item["documentVersionId"]) in texts for item in documents)},
         ),
         "fixedClauses": {"designSpecialRequirementRules": frozen_special_requirement_rules(review_run.get("businessPackId"))},
         "drawingReviewWitness": drawing_review_witness(documents, texts, _project_record(state, project_id)),
@@ -972,6 +976,10 @@ def design_special_requirements(text: str, pipelines: list[dict[str, Any]], *, s
         standard_refs,
         source,
     )
+    if not leak_test["specified"] and not any(leak_test_basis(item) for item in pipelines):
+        # GB/T 20801.1-2025 8.6.2.1.1：只有输送泄漏危害性介质的管道才必须做泄漏试验。资料没写介质有毒／
+        # 泄漏危害、特性表也没打 √ 时，设计没提泄漏试验不能算不符合（7F7270 蒸汽管道，特性表气密栏填「/」）。
+        leak_test["requiredByMedium"] = None
     return {"domains": {"ndt": ndt, "corrosion": corrosion, "pressureTest": pressure_test, "leakTest": leak_test},
             "standardRefs": standard_refs, "misappliedStandards": misapplied_medium_standards(standard_refs, pipelines)}
 

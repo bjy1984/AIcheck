@@ -8,6 +8,7 @@ from libs.review_tools.material_standard_profiles import (
     PROFILE_VERSION,
     resolve_material_standard_profile,
 )
+from libs.review_tools.record_matching import absence_proven, compatible_name, same_spec
 
 R16_RULE_VERSION = "r16-quality-certificate-tsg-d7006-2020-v1"
 _PASS = {"accepted", "approved", "compliant", "qualified", "passed", "符合", "合格", "通过"}
@@ -45,8 +46,9 @@ def evaluate_r16_quality_certificate_batch_coverage(arguments: dict[str, Any]) -
             incomplete = True
             status, reasons = "evidence_insufficient", ["design_item_identity_incomplete"]
         elif not matches:
-            failed = True
-            status, reasons = "failed", ["quality_certificate_missing"]
+            status, reasons = _no_certificate(item, certificates)
+            failed |= status == "failed"
+            incomplete |= status != "failed"
         elif len(matches) > 1 and not _unique_batch_match(item, matches):
             incomplete = True
             status, reasons = "evidence_insufficient", ["quality_certificate_match_ambiguous"]
@@ -112,8 +114,10 @@ def evaluate_r16_quality_certificate_content(arguments: dict[str, Any]) -> dict[
             matrix.append({"componentItemId": _id(item, index), "result": "evidence_insufficient", "reasonCodes": ["product_standard_profile_missing"]})
             continue
         if not matches:
-            failed = True
-            matrix.append({"componentItemId": _id(item, index), "result": "failed", "reasonCodes": ["quality_certificate_missing"]})
+            status, reasons = _no_certificate(item, certificates)
+            failed |= status == "failed"
+            incomplete |= status != "failed"
+            matrix.append({"componentItemId": _id(item, index), "result": status, "reasonCodes": reasons})
             continue
         certificate = matches[0]
         required_fields = list(profile["requiredCertificateFields"])
@@ -154,8 +158,10 @@ def evaluate_r16_quality_certificate_results(arguments: dict[str, Any]) -> dict[
     for index, item in enumerate(design_items, 1):
         matches = _match_records(item, certificates)
         if not matches:
-            failed = True
-            matrix.append({"componentItemId": _id(item, index), "result": "failed", "reasonCodes": ["quality_certificate_missing"]})
+            status, reasons = _no_certificate(item, certificates)
+            failed |= status == "failed"
+            incomplete |= status != "failed"
+            matrix.append({"componentItemId": _id(item, index), "result": status, "reasonCodes": reasons})
             continue
         certificate = matches[0]
         limits = _records(item.get("acceptanceLimits"))
@@ -251,8 +257,10 @@ def _evaluate_design_matches(arguments: dict[str, Any], tool_name: str) -> dict[
     for index, item in enumerate(design_items, 1):
         matches = _match_records(item, certificates)
         if not matches:
-            failed = True
-            matrix.append({"componentItemId": _id(item, index), "result": "failed", "reasonCodes": ["quality_certificate_missing"]})
+            status, reasons = _no_certificate(item, certificates)
+            failed |= status == "failed"
+            incomplete |= status != "failed"
+            matrix.append({"componentItemId": _id(item, index), "result": status, "reasonCodes": reasons})
             continue
         certificate = matches[0]
         mismatches, missing = [], []
@@ -261,9 +269,9 @@ def _evaluate_design_matches(arguments: dict[str, Any], tool_name: str) -> dict[
             actual = _first(certificate, field, _certificate_alias(field))
             if not _present(expected) or not _present(actual):
                 missing.append(field)
-            elif not _same(expected, actual):
+            elif not _field_matches(field, expected, actual):
                 mismatches.append(field)
-            checks.append(check(f"component_{index}_{_safe(field)}_match", _present(expected) and _present(actual) and _same(expected, actual), actual, expected))
+            checks.append(check(f"component_{index}_{_safe(field)}_match", _present(expected) and _present(actual) and _field_matches(field, expected, actual), actual, expected))
         if mismatches:
             failed = True
             status = "failed"
@@ -286,7 +294,27 @@ def _match_records(item: dict[str, Any], records: list[dict[str, Any]]) -> list[
             matches = [record for record in records if any(_present(value) and _same(value, _first(record, field)) for field, value in zip(fields, values))]
             if matches:
                 return matches
-    return [record for record in records if _same(_first(item, "productName", "componentType"), _first(record, "productName", "componentType")) and _same(_first(item, "specification"), _first(record, "specification"))]
+    named = [record for record in records if same_spec(item.get("specification"), record.get("specification"))
+             and compatible_name(_first(item, "productName", "componentType"), _first(record, "productName", "componentType"))]
+    exact = [record for record in named if _same(_first(item, "productName", "componentType"), _first(record, "productName", "componentType"))]
+    return exact or named
+
+
+def _no_certificate(item: dict[str, Any], certificates: list[dict[str, Any]]) -> tuple[str, list[str]]:
+    """没有对上的质量证明书：能证明确实没有才判不符合，否则证据不足（见 record_matching）。"""
+    if not _identity_ready(item):
+        return "evidence_insufficient", ["design_item_identity_incomplete"]
+    if absence_proven(item, certificates):
+        return "failed", ["quality_certificate_missing"]
+    return "evidence_insufficient", ["quality_certificate_not_matched" if certificates else "quality_certificates_not_read"]
+
+
+def _field_matches(field: str, expected: Any, actual: Any) -> bool:
+    if field == "specification":
+        return same_spec(expected, actual)
+    if field == "productName":
+        return compatible_name(expected, actual)
+    return _same(expected, actual)
 
 
 def _unique_batch_match(item: dict[str, Any], matches: list[dict[str, Any]]) -> bool:

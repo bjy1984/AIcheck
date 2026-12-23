@@ -1829,6 +1829,7 @@ def dispatch_knowledge_file_ocr_pipeline(file: dict[str, Any], *, reason: str) -
     reset_knowledge_file_derived_index(file_id)
     storage_migration = migrate_local_knowledge_version_to_object_storage(file, document, version)
     document["currentOcrStatus"] = "识别中"
+    document.pop("ocrFailureReason", None)
     document["updatedAt"] = now
     version["ocrStatus"] = "识别中"
     version["sliceStatus"] = "未切片"

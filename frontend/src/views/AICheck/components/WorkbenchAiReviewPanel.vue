@@ -902,13 +902,25 @@ const ruleLabel = (rule: Record<string, unknown>) => {
                     >
                       <li v-for="check in outcome.checks" :key="`${check.tool}:${check.code}`">
                         <i
-                          :class="['ai-check-mark', check.passed ? 'is-pass' : 'is-fail']"
+                          :class="[
+                            'ai-check-mark',
+                            check.passed ? 'is-pass' : check.humanReview ? 'is-review' : 'is-fail'
+                          ]"
                           aria-hidden="true"
                         >
-                          {{ check.passed ? '✓' : check.missing ? '－' : '✗' }}
+                          {{
+                            check.passed
+                              ? '✓'
+                              : check.humanReview
+                                ? '?'
+                                : check.missing
+                                  ? '－'
+                                  : '✗'
+                          }}
                         </i>
                         <span class="ai-check-label">{{ check.label }}</span>
-                        <small v-if="check.actual || check.expected">
+                        <small v-if="check.humanReview && check.reason">{{ check.reason }}</small>
+                        <small v-else-if="check.actual || check.expected">
                           <template v-if="check.actual">实际 {{ check.actual }}</template>
                           <template v-if="check.actual && check.expected"> · </template>
                           <template v-if="check.expected">要求 {{ check.expected }}</template>
@@ -1416,6 +1428,10 @@ const ruleLabel = (rule: Record<string, unknown>) => {
 
 .ai-check-mark.is-fail {
   color: #b42318;
+}
+
+.ai-check-mark.is-review {
+  color: #b54708;
 }
 
 .ai-outcome-checks small,

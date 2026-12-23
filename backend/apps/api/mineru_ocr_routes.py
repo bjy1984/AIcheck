@@ -21,6 +21,7 @@ from libs.contracts.responses import fail, ok
 from libs.db.repository import flush_state_records, load_state, repo
 from libs.integrations import task_dispatcher
 from libs.integrations.storage import object_storage
+from libs.ocr_failover import FALLBACK_MESSAGES
 
 router = APIRouter(tags=["MinerU OCR"])
 
@@ -387,7 +388,8 @@ def public_mineru_job(
     state = (job.get("providerProgress") or {}).get("state")
     active = job.get("status") in {"queued", "running"}
     if active and job.get("activeProvider") == "qwen":
-        result["statusMessage"] = "MinerU 排队超时，已切换千问识别。"
+        cause = FALLBACK_MESSAGES.get(str((job.get("fallback") or {}).get("reason") or ""), "MinerU 未能完成")
+        result["statusMessage"] = f"{cause}，已切换千问识别。"
         result["recommendedPollSeconds"] = 10
         result["nextAction"] = "poll_existing_job"
     elif active and state == "pending":

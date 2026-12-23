@@ -630,9 +630,14 @@ def check_pressure_gauge_requirements(arguments: dict[str, Any]) -> dict[str, An
                 ),
             ]
         )
+    # 栏位没读到（actual 为 None）只能说证据不足；只有读到了而且不合要求才是不符合
+    unread = [item for item in checks if not item["passed"] and item["actual"] is None]
+    if any(item.get("atHighestPoint") is None for item in gauges) and not any(item.get("atHighestPoint") is True for item in gauges):
+        unread.extend(item for item in checks if item["code"] == "at_least_one_gauge_at_highest_point")
+    violated = [item for item in checks if not item["passed"] and item not in unread]
     return result(
         "check_pressure_gauge_requirements",
-        "passed" if all(item["passed"] for item in checks) else "failed",
+        "failed" if violated else "evidence_insufficient" if unread else "passed",
         facts={
             "gauges": gauges,
             "maxTestPressure": max_pressure,

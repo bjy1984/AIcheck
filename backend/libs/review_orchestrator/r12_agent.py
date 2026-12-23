@@ -140,6 +140,20 @@ def extract_r12_license_candidates(
     return list(unique.values())
 
 
+# 材料表和图签常被识别成同一张表：「审核」「审定」「日期」落在材料名称那一栏，不是材料
+_TITLE_BLOCK_WORDS = frozenset({"设计", "校核", "审核", "审定", "批准", "制图", "日期", "比例", "阶段", "图号", "图名", "专业", "版次",
+                                "签名", "签字", "标准化审查", "项目名称", "工程名称", "建设单位", "设计单位"})
+_SECTION_NO_RE = re.compile(r"^[（(]?[一二三四五六七八九十]+[）)、.．]?$")
+
+
+def _is_title_or_section_row(row: dict[str, Any], component_type: Any) -> bool:
+    """图签格子，或「一 管材」「二 管件」这种只有序号和类名的分类行。"""
+    if re.sub(r"[\s:：]", "", str(component_type or "")) in _TITLE_BLOCK_WORDS:
+        return True
+    values = [str(value).strip() for value in row.values() if str(value or "").strip()]
+    return len(values) == 2 and any(_SECTION_NO_RE.fullmatch(value) for value in values)
+
+
 def extract_component_items(
     state: dict[str, Any],
     review_run: dict[str, Any],
@@ -181,6 +195,8 @@ def extract_component_items(
                 )
                 manufacturer = _row_value(row, "manufacturer", "manufacturerName", "制造单位", "生产厂家", "厂家")
                 if not component_type and not manufacturer:
+                    continue
+                if _is_title_or_section_row(row, component_type):
                     continue
                 table_hint = f"{schemas} {table_title} {' '.join(str(key) for key in row)}"
                 if not any(token in table_hint.lower() for token in ("material", "component", "valve", "pipe")) and not any(

@@ -249,13 +249,17 @@ def evaluate_r15_manufacturing_license_coverage(arguments: dict[str, Any]) -> di
             if _organization(candidate.get("organizationName") or candidate.get("manufacturerName")) == manufacturer
         ]
         if not matched_candidates:
-            failed = True
+            # 每一份许可证都读得出单位、而且都不是这家，才是「没有这家的许可证」；否则是没读到，证据不足
+            proven = bool(candidates) and all(
+                _organization(candidate.get("organizationName") or candidate.get("manufacturerName")) for candidate in candidates)
+            failed |= proven
+            incomplete |= not proven
             checks.append(check(f"component_{index}_manufacturing_license_present", False, None, manufacturer))
             matrix.append(
                 {
                     **classification,
                     "requiredScopeCategory": required_scope,
-                    "result": "failed",
+                    "result": "failed" if proven else "evidence_insufficient",
                     "reasonCodes": ["manufacturing_license_missing"],
                 }
             )

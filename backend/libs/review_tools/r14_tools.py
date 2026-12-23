@@ -6,6 +6,7 @@ from typing import Any
 
 from libs.review_orchestrator.deterministic_tools import check, decimal, normalize_value, result
 from libs.review_tools.r13_tools import classify_r13_component_requirements
+from libs.review_tools.record_matching import absence_proven
 
 R14_RULE_VERSION = "r14-component-factory-inspection-tsg-d7006-2020-v1"
 
@@ -95,9 +96,12 @@ def evaluate_r14_component_design_match(arguments: dict[str, Any]) -> dict[str, 
             checks.append(check(f"component_{index}_factory_report_unique", False, len(matched), 1))
             continue
         if not matched:
-            failed = True
+            proven = absence_proven(item, reports)
+            failed |= proven
+            incomplete |= not proven
             component_results.append(
-                {**classification, "result": "failed", "reasonCodes": ["factory_inspection_report_missing"]}
+                {**classification, "result": "failed" if proven else "evidence_insufficient",
+                 "reasonCodes": ["factory_inspection_report_missing" if proven else "factory_inspection_report_not_matched"]}
             )
             checks.append(check(f"component_{index}_factory_report_present", False, None, "matching_report"))
             continue
@@ -289,6 +293,10 @@ def evaluate_r14_special_report_coverage(arguments: dict[str, Any]) -> dict[str,
                 component_incomplete = True
                 checks.append(check(f"component_{index}_{inspection_type}_alternative_basis", False, None, "verified_alternative_method_level_and_standard"))
                 continue
+            if not typed and not matching_reports and not absence_proven(item, reports):
+                component_incomplete = True
+                checks.append(check(f"component_{index}_{inspection_type}_report_present", False, None, "matching_report"))
+                continue
             if not typed:
                 component_failed = True
                 checks.append(check(f"component_{index}_{inspection_type}_report_present", False, None, "matching_report"))
@@ -414,8 +422,12 @@ def evaluate_r14_pressure_compatibility(arguments: dict[str, Any]) -> dict[str, 
             component_incomplete = True
             reasons.append("factory_report_match_ambiguous")
         elif not factory_matches:
-            component_failed = True
-            reasons.append("factory_inspection_report_missing")
+            if absence_proven(item, factory_reports):
+                component_failed = True
+                reasons.append("factory_inspection_report_missing")
+            else:
+                component_incomplete = True
+                reasons.append("factory_inspection_report_not_matched")
         else:
             report = factory_matches[0]
             report_pressure = _first(report, "pressureClass", "nominalPressureMPa", "ratedPressureClass")

@@ -436,7 +436,7 @@ def test_nonretryable_mineru_failure_is_persisted_without_secret(
     class FakeClient:
         def submit_url(self, *_args, **_kwargs):
             raise MinerUProtocolError(
-                "-60005",  # 文件过大；令牌类错误（A0202 等）会改走千问，见 test_ocr_failover
+                "-60006",  # 超过页数上限，千问也只收 200 页；其他错误会改走千问，见 test_ocr_failover
                 "MinerU rejected the request.",
                 retryable=False,
             )
@@ -454,7 +454,9 @@ def test_nonretryable_mineru_failure_is_persisted_without_secret(
     assert output["jobId"] == job["id"]
     assert output["status"] == "failed"
     diagnostic = output["diagnostics"][0]
-    assert diagnostic["code"] == "-60005"
+    assert diagnostic["code"] == "-60006"
+    assert diagnostic["reason"] == "MINERU_PAGE_LIMIT_EXCEEDED", "负数错误码以前存成空白，事后查不出原因"
+    assert repository.find_one("documents", "DOC-FAIL")["ocrFailureReason"] == "page_limit"
     assert diagnostic["level"] == "error"
     assert diagnostic["retryable"] is False
     assert diagnostic["stage"] == "submit"

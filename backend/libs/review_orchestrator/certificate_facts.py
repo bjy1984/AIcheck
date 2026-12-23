@@ -36,8 +36,10 @@ from libs.ocr.welder_certificate_tool import (
     split_welder_cards,
 )
 from libs.review_input_data import latest_usable_selected_parses
+from libs.review_orchestrator.approval_certificate import approval_certificate_values
 from libs.review_orchestrator.r12_agent import stable_payload_hash
 
+from .deterministic_tools import _norm_holder
 from .deterministic_tools import parse_date as _iso_parse_date
 
 
@@ -169,9 +171,12 @@ _TEXT_PATTERNS: dict[str, list[re.Pattern[str]]] = {
         re.compile(r"(?:注册证书|注册)编号\s*[:：]?\s*([A-Z]{1,6}\d{6,})"),
     ],
     "issuer": [
-        re.compile(r"(?:发证|颁发|核准|批准)(?:机关|单位)\s*[:：]?\s*([一-龥（）()]{4,40}(?:局|委员会|协会|中心|学会|总局))"),
+        re.compile(r"(?:发证|颁发|核准|批准|审批)(?:机关|单位)\s*[:：]?\s*([一-龥（）()]{4,40}(?:局|委员会|协会|中心|学会|总局))"),
     ],
 }
+
+
+_NOT_AN_ISSUER_RE = re.compile(r"日期|有效期|编号|\d{4}\s*年")
 
 
 def certificate_profile_for_node(node_id: int) -> dict[str, Any] | None:
@@ -284,6 +289,13 @@ def build_certificate_facts(
     expected_holder = None
     if profile.get("expectedHolderProjectField"):
         expected_holder = str(project.get(profile["expectedHolderProjectField"]) or "").strip() or None
+    other_certificates: list[dict[str, Any]] = []
+    if profile["certificateType"] == "ndt_agency_approval" and expected_holder:
+        # 多挂了一家检测机构的资质：本工程那一家的核准证在，就只核它，不能因为别家的单位名不同判不符合
+        matched = [item for item in certificates if item.get("holder") and _same_holder(item["holder"], expected_holder)]
+        if matched:
+            other_certificates = [item for item in certificates if item not in matched and item.get("holder")]
+            certificates = [item for item in certificates if item not in other_certificates]
     facts: dict[str, Any] = {
         "certificateFacts": {
             "nodeId": int(node_id),
@@ -291,6 +303,7 @@ def build_certificate_facts(
             "label": profile["label"],
             "certificates": certificates,
             "expectedHolder": expected_holder,
+            **({"otherAgencyCertificates": other_certificates} if other_certificates else {}),
             "period": period,
             "consideredDocuments": considered,
             "extractionWarnings": _warnings(certificates, considered),
@@ -304,6 +317,11 @@ def build_certificate_facts(
     facts[profile["legacyNamespace"]] = _legacy_namespace(profile, certificates)
     facts["judgment"] = _certificate_judgment(certificates)
     return facts
+
+
+def _same_holder(left: Any, right: Any) -> bool:
+    first, second = _norm_holder(left), _norm_holder(right)
+    return bool(first and second) and (first in second or second in first)
 
 
 def _certificate_judgment(certificates: list[dict[str, Any]]) -> dict[str, Any]:
@@ -507,6 +525,9 @@ def _extract_certificates(
             if hit is None and candidates:
                 # OCR 有时把「你单位被评定为 A 级机构。」的后半句填入单位名称。
                 record["holderFieldRejected"] = candidates[0]["value"]
+        if key == "issuer" and hit is not None and _NOT_AN_ISSUER_RE.search(str(hit["value"])):
+            # 「发证机关：」后面是印章、下一行是「发证日期：2022年08月19日」时，抽取会把日期当成机关
+            hit = None
         if hit is not None:
             value = hit["value"]
             if key in {"validFrom", "validUntil"}:
@@ -534,12 +555,49 @@ def _extract_certificates(
                     allow_person_holder=profile["certificateType"] not in {
                         "design_license", "installation_license", "ndt_agency_approval"
                     })
+    if profile["certificateType"] == "ndt_agency_approval":
+        _prefer_approval_certificate_page(record, parse_result, version_id, file_name, protected=human_corrected)
     _reconcile_validity_range(record, text, parse_result, version_id, file_name, protected=human_corrected)
     _reconcile_certificate_number(record, text, profile["certificateType"], protected=human_corrected,
                                   parse_result=parse_result, version_id=version_id, file_name=file_name)
     if not any(record.get(key) for key in ("certificateNo", "validUntil", "holder")):
         return []
     return [record]
+
+
+def _prefer_approval_certificate_page(
+    record: dict[str, Any], parse_result: dict[str, Any], version_id: str, file_name: str, *, protected: set[str],
+) -> None:
+    """核准证夹在资质合订本里：各栏都以核准证那一页为准，别的证书上取来的值连同证据一起换掉。"""
+    page_values = approval_certificate_values(parse_result)
+    if not page_values:
+        return
+    record.pop("holderFieldRejected", None)
+    if not protected:
+        # 证据也只留核准证这一页的：原来引的是级别评定证书、营业执照上的字样
+        record["evidence"] = []
+    unavailable = _confidence_unavailable(parse_result)
+    for key in ("holder", "certificateNo", "issuer", "validFrom", "validUntil", "scopes"):
+        hit = page_values.get(key)
+        if key in protected:
+            continue
+        if hit is None:
+            # 核准证上没读到的栏位宁可留空，也不拿别的证书的值顶替
+            record[key] = [] if key == "scopes" else None
+            record["sources"].pop(key, None)
+            continue
+        value = hit["value"]
+        if key in {"validFrom", "validUntil"}:
+            parsed = parse_date(value)
+            value = parsed.isoformat() if parsed else None
+        elif key == "certificateNo":
+            value = re.sub(r"\s+", "", value).upper()
+        record[key] = value
+        record["sources"][key] = "approval_certificate_page"
+        page_no, quoted, confidence = _locate_text(parse_result, hit["quotedText"])
+        record["evidence"].append(_evidence(
+            version_id, file_name, page_no if page_no is not None else hit["pageNo"], None, quoted,
+            confidence=confidence if page_no is not None else hit["confidence"], confidence_unavailable=unavailable))
 
 
 def _reconcile_certificate_number(record: dict[str, Any], text: str, certificate_type: str, *,
@@ -1043,6 +1101,17 @@ def merge_certificate_facts(
         list(review_run.get("inputDocumentVersionIds") or []),
         review_run=review_run,
     )
+    if node_id == 3:
+        from libs.review_orchestrator.ndt_agency_facts import build_ndt_agency_facts
+
+        agency_facts = build_ndt_agency_facts(state, review_run, certificate_facts)
+        if agency_facts:
+            certificate_facts["ndtAgencies"] = agency_facts["ndtAgencies"]
+            judgment = certificate_facts.setdefault("judgment", {"claimedFacts": [], "evidenceRefs": []})
+            known = {item["evidenceRefId"] for item in judgment["evidenceRefs"]}
+            judgment["claimedFacts"].extend(agency_facts["judgment"]["claimedFacts"])
+            judgment["evidenceRefs"].extend(item for item in {item["evidenceRefId"]: item for item in agency_facts["judgment"]["evidenceRefs"]}.values()
+                                            if item["evidenceRefId"] not in known)
     if node_id == 1:
         # 节点 1 要拿许可证持证单位和设计文件图签/设计章比一致性（AC-R01-01），
         # 另一侧的事实在这里补齐；它的证据也并进 judgment，让 grounding 能核。

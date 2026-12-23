@@ -8,6 +8,41 @@ export const canSubmitDocumentUpload = (
 export const canRetryDocumentUpload = (uploadStatus: DocumentUploadStatus): boolean =>
   uploadStatus === '失败重新上传'
 
+/** 识别失败时说清楚原因和下一步。原因分类来自后端 ocrFailureReason；
+ * 重新识别救不了的（页数、密码、空文件、格式、原件没了）不给重试按钮，免得让人白点。 */
+const RECOGNITION_FAILURES: Record<string, { message: string; canRetry: boolean }> = {
+  page_limit: { message: '超过 200 页，请拆成几份再上传', canRetry: false },
+  encrypted: { message: '文件有打开密码，请去掉密码再上传', canRetry: false },
+  empty: { message: '文件是空的，请重新上传', canRetry: false },
+  format: { message: '这种格式读不了，请转成 PDF 再上传', canRetry: false },
+  source_missing: { message: '原文件找不到了，请重新上传', canRetry: false },
+  unreadable: {
+    message: '文件可能已损坏；可重新识别一次，仍不行请重新导出 PDF 上传',
+    canRetry: true
+  }
+}
+const DEFAULT_RECOGNITION_FAILURE = {
+  message: '没有识别成功，请点「重新识别」再试一次',
+  canRetry: true
+}
+
+export const recognitionFailure = (
+  uploadStatus: DocumentUploadStatus,
+  reason?: string | null
+): { message: string; canRetry: boolean } | null =>
+  uploadStatus === '识别失败'
+    ? RECOGNITION_FAILURES[String(reason || '')] || DEFAULT_RECOGNITION_FAILURE
+    : null
+
+/** 行上那颗红色按钮写什么；空串表示不显示。识别失败用的是服务器上的原件，不用重新选文件。 */
+export const documentRetryLabel = (
+  uploadStatus: DocumentUploadStatus,
+  reason?: string | null
+): '重新上传' | '重新识别' | '' => {
+  if (canRetryDocumentUpload(uploadStatus)) return '重新上传'
+  return recognitionFailure(uploadStatus, reason)?.canRetry ? '重新识别' : ''
+}
+
 /** 从完整资料列表中选出单条提交按钮可点击的项目。调用方传入的判断函数必须与
  * 行内提交按钮共用，避免批量与单条出现两套业务口径。 */
 export const collectBatchSubmittableItems = <T>(
@@ -77,11 +112,13 @@ export const canSubmitNdtDocumentUpload = (
  */
 export const ndtSubmitBlockedReason = (
   approvalStatus: string,
-  uploadStatus: DocumentUploadStatus
+  uploadStatus: DocumentUploadStatus,
+  failureReason?: string | null
 ): string => {
   if (canSubmitNdtDocumentUpload(approvalStatus, uploadStatus)) return ''
   if (uploadStatus === '上传中') return '文件还在上传，完成后即可提交。'
-  if (uploadStatus === '识别失败') return 'OCR 识别失败，请重新上传该文件后再提交。'
+  const failure = recognitionFailure(uploadStatus, failureReason)
+  if (failure) return `文件识别失败：${failure.message}。`
   if (uploadStatus === '失败重新上传') return '上传失败，请点「重新上传」后再提交。'
   if (uploadStatus !== '上传成功') return `当前上传状态为「${uploadStatus}」，暂不能提交。`
   if (approvalStatus === '待审查') return '这份文件已提交审批，正在等待监检处理。'

@@ -279,6 +279,9 @@ export type WorkbenchAiCheckItem = {
   expected: string
   actual: string
   missing: boolean
+  /** 这一条查不出来、要人定（如标准在官方平台查不到状态），不是不符合。 */
+  humanReview?: boolean
+  reason?: string
 }
 
 /** 一条事实引用的证据原文。 */
@@ -455,7 +458,10 @@ export const workbenchCheckOutcomes = (source: unknown): WorkbenchAiCheckOutcome
           passed: item.passed === true,
           expected: checkValueText(item.expected),
           actual: checkValueText(item.actual),
-          missing: item.missing === true
+          missing: item.missing === true,
+          ...(item.humanReview === true
+            ? { humanReview: true, reason: friendlyCheckReason(String(item.reason || '')) }
+            : {})
         })),
       reason: friendlyCheckReason(String(row.reason || '')),
       facts: withoutDocumentLevelIdentity(

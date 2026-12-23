@@ -35,7 +35,8 @@ import ContractorUploadPanel from './contractor/ContractorUploadPanel.vue'
 import { documentBindingSummary } from '@/utils/acceptanceFlows'
 import { documentBusinessStatus, type DocumentBusinessStatus } from '@/utils/documentPipelineStatus'
 import {
-  canRetryDocumentUpload,
+  documentRetryLabel,
+  recognitionFailure,
   canSubmitDocumentUpload,
   collectBatchSubmittableItems
 } from '@/utils/documentUploadActions'
@@ -86,6 +87,7 @@ type ContractorFileRow = {
   feedback: string
   ocr: string
   processingStatus: DocumentBusinessStatus
+  failureReason?: string | null
   uploader: string
   updatedAt: string
 }
@@ -324,6 +326,7 @@ const contractorFileRows = computed<ContractorFileRow[]>(() => {
       feedback: binding?.bindingStatus === '需补正' ? rectificationIdForBinding(binding.id) : '--',
       ocr: file.currentOcrStatus,
       processingStatus: documentBusinessStatus(file),
+      failureReason: file.ocrFailureReason,
       uploader: file.uploaderName,
       updatedAt: file.updatedAt
     }
@@ -612,7 +615,7 @@ const requestBatchFileSubmit = () => {
 }
 
 const requestFileRetryUpload = (file: ContractorFileRow) => {
-  if (!props.readOnly && canRetryDocumentUpload(file.processingStatus)) {
+  if (!props.readOnly && documentRetryLabel(file.processingStatus, file.failureReason)) {
     emit('file-retry-upload', file.documentId)
   }
 }
@@ -625,9 +628,8 @@ const requestFileDelete = (file: ContractorFileRow) => {
 
 const getContractorSubmitHint = (file: ContractorFileRow) => {
   if (props.readOnly) return '当前项目为只读状态，不能提交文件'
-  // 「识别失败」和「上传失败」得分开说：前者重传没用，后者重传才有用。
-  if (file.processingStatus === '识别失败')
-    return '文件已上传，但 OCR 识别失败，暂不能作为可定位证据提交；请联系管理员重新识别或修正。'
+  const failure = recognitionFailure(file.processingStatus, file.failureReason)
+  if (failure) return `识别失败，暂不能提交：${failure.message}`
   if (file.processingStatus !== '上传成功') return '文件上传处理成功后才可提交'
   if (file.status === '未关联') return '提交到项目资料池，供监检处理（可不关联审核环节）'
   return ['待提交', '需补正'].includes(file.status)
@@ -895,16 +897,24 @@ const getPillClass = (value?: string): AuditStatusTone => {
                   </template>
                   {{ contractorFileMeta(row) }}
                 </small>
+                <small
+                  v-if="recognitionFailure(row.processingStatus, row.failureReason)"
+                  class="file-failure-reason"
+                >
+                  识别失败：{{
+                    recognitionFailure(row.processingStatus, row.failureReason)?.message
+                  }}
+                </small>
               </span>
             </button>
             <ElButton
-              v-if="canRetryDocumentUpload(row.processingStatus)"
+              v-if="documentRetryLabel(row.processingStatus, row.failureReason)"
               type="danger"
               plain
               :disabled="readOnly"
               @click="requestFileRetryUpload(row)"
             >
-              重新上传
+              {{ documentRetryLabel(row.processingStatus, row.failureReason) }}
             </ElButton>
             <ElTag v-else :type="getElementTagType(row.status)" effect="light">
               {{ plainWording(row.status) }}
@@ -1510,6 +1520,12 @@ const getPillClass = (value?: string): AuditStatusTone => {
   color: #667085;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 原因要看得全，手机上可以换行 */
+.contractor-file-text .file-failure-reason {
+  color: var(--el-color-danger, #d92d20);
+  white-space: normal;
 }
 
 .contractor-file-main:hover strong {

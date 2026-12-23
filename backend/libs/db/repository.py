@@ -40,6 +40,7 @@ from libs.knowledge_indexing import (
     vector_payload_for_pg,
 )
 from libs.material_auto_classify import classify_material
+from libs.ocr_failover import recognition_failure_category
 from libs.ocr_readiness import (
     parse_result_ingestion_status,
     parse_result_outcome_status,
@@ -3164,6 +3165,10 @@ class InMemoryRepository:
         if document:
             document["currentOcrStatus"] = status
             document["updatedAt"] = now
+            if success:
+                document.pop("ocrFailureReason", None)
+            else:
+                document["ocrFailureReason"] = recognition_failure_category(result.get("diagnostics"))
         if version:
             version["ocrStatus"] = status
             version["sliceStatus"] = "待切片" if success else "未切片"

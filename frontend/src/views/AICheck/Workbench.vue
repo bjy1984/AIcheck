@@ -3588,13 +3588,13 @@ const handleRetryProjectFileUpload = async (documentId: string) => {
       idempotencyKey: `retry-document-upload-${activeProjectId.value}-${documentId}-${Date.now()}`
     })
     if (!res) {
-      showActionError('文件重新上传失败，请刷新项目文件库后重试。')
+      showActionError('重新处理失败，请刷新项目文件库后重试。')
       return
     }
-    ElMessage.success('已重新上传，正在处理')
+    ElMessage.success('已重新处理，完成后状态会更新')
     await loadProjectBundle()
   } catch (error) {
-    showActionError('文件重新上传失败，请确认原文件仍然存在。', error)
+    showActionError('重新处理失败，请确认原文件仍然存在。', error)
   } finally {
     actionLoading.value = false
   }

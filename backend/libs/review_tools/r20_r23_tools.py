@@ -706,7 +706,7 @@ def _new_material_category(item: dict[str, Any]) -> tuple[str | None, list[str]]
 
 def _type_test_report_status(item: dict[str, Any], reports: list[dict[str, Any]]) -> tuple[str, list[str]]:
     if not reports:
-        return "failed", ["type_test_report_missing"]
+        return "evidence_insufficient", ["type_test_report_missing"]  # 没读到不等于没有（见 record_matching）
     incomplete = False
     for report in reports:
         required = (
@@ -725,7 +725,7 @@ def _type_test_report_status(item: dict[str, Any], reports: list[dict[str, Any]]
 
 def _technical_review_status(records: list[dict[str, Any]]) -> tuple[str, list[str]]:
     if not records:
-        return "failed", ["technical_review_or_approval_missing"]
+        return "evidence_insufficient", ["technical_review_or_approval_missing"]
     incomplete = False
     for record in records:
         review_passed = _truth(_first(record, "technicalReviewPassed", "reviewPassed"))
@@ -744,7 +744,7 @@ def _technical_review_status(records: list[dict[str, Any]]) -> tuple[str, list[s
 
 def _material_data_status(records: list[dict[str, Any]]) -> tuple[str, list[str]]:
     if not records:
-        return "failed", ["necessary_material_data_missing"]
+        return "evidence_insufficient", ["necessary_material_data_missing"]
     required = {"chemicalcomposition", "tensileproperties", "fatiguedata", "fracturetoughness", "scopeperformanceparameters"}
     for record in records:
         provided = {_norm(value) for value in _list(record.get("dataItems") or record.get("materialDataItems"))}

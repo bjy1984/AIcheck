@@ -190,3 +190,49 @@ def test_r08_plan_runs_the_lookup_and_the_withdrawn_standard_reaches_the_version
     assert version_output["result"] == "failed"
     lookup_output = next(item for item in output["atomicResults"][0]["toolResults"] if item.get("toolName") == "lookup_standard_status")
     assert lookup_output["status"] == "succeeded", "不再是 VALIDATION_ERROR"
+
+
+def test_a_standard_nobody_could_verify_goes_to_a_human_instead_of_passing():
+    """12-23 审计：查不到状态的标准过去一律算有效，官方平台一断线，已废止的 GB/T 12771-2008 也判成符合。"""
+    refs = [reference("GB/T 12771-2008"), reference("GB/T 8163-2018")]
+    rows = [{"standardRef": "GB/T 8163-2018", "verdict": "current", "effectiveFrom": "2019-02-01"}]
+    outcome = check_standard_version_active({
+        "standardReferences": refs, "reviewDate": "2026-03-25", "onlineStatuses": rows,
+        "onlineUnresolved": [{"standardRef": "GB/T 12771-2008", "reason": "upstream_failed"}]})
+    assert outcome["result"] == "human_review_required"
+    assert outcome["warnings"] == ["standard_status_unverified:GB/T 12771-2008"]
+    pending = [item for item in outcome["checks"] if not item["passed"]]
+    assert [(item["code"], item["humanReview"], item["reason"]) for item in pending] == [("GB/T 12771-2008", True, "upstream_failed")]
+
+
+def test_a_confirmed_withdrawn_standard_still_fails_when_others_are_unverified():
+    refs = [reference("GB 50235-1997"), reference("GB/T 12771-2008")]
+    rows = [{"standardRef": "GB/T 12771-2008", "verdict": "superseded", "withdrawnOn": "2020-09-01"}]
+    outcome = check_standard_version_active({"standardReferences": refs, "reviewDate": "2026-03-25", "onlineStatuses": rows})
+    assert outcome["result"] == "failed"
+
+
+def test_r08_plan_with_the_platform_down_never_passes(monkeypatch):
+    from libs.integrations.std_samr_client import StdSamrRequestError
+    from libs.review_orchestrator.output_contract import _business_checks
+
+    def down(*args, **kwargs):
+        raise StdSamrRequestError("offline")
+    monkeypatch.setenv(online.ENABLE_ENV, "1")
+    monkeypatch.setattr(online, "query_standard_status", down)
+    monkeypatch.setattr(online, "INTERVAL_SECONDS", 0)
+    online.clear_cache()
+    pack = load_business_pack("engineering_inspection_v1")
+    available = {item["name"] for item in runtime_tool_catalog()}
+    plan = [item for item in compile_node_tool_plan(pack, "R08", available_tools=available) if item["atomicCheckId"] == "AC-R08-01"]
+    facts = {"design": {"reviewDate": "2026-03-25", "standardReferences": [reference("GB/T 12771-2008"), reference("GB/T 12777-2008")]}}
+    evidence = {"evidence_facts": [{"factId": "f", "evidenceRefIds": ["e"], "confidence": 0.99}],
+                "evidence_refs": [{"evidenceRefId": "e", "pageNo": 1, "quotedText": "GB/T 12771-2008"}]}
+    output = execute_node_tool_plan(plan, facts=facts, document_version_ids=[], **evidence,
+                                    tool_runner=lambda name, arguments: dispatch_runtime_tool({}, name, arguments))
+    atomic = output["atomicResults"][0]
+    assert atomic["result"] != "passed"
+    version = next(item for item in atomic["toolResults"] if item.get("toolName") == "check_standard_version_active")
+    assert version["result"] == "human_review_required"
+    shown = [item for item in _business_checks(atomic) if item["tool"] == "check_standard_version_active"]
+    assert [(item["passed"], item["humanReview"], item["reason"]) for item in shown] == [(False, True, "upstream_failed")] * 2

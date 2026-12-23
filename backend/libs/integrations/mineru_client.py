@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -9,6 +11,9 @@ from typing import Any
 
 import httpx
 
+from libs.ocr_failover import message_reason
+
+LOGGER = logging.getLogger(__name__)
 _RETRYABLE_PROVIDER_CODES = {"-10001", "-60007", "-60009"}
 _SIGNED_UPLOAD_ATTEMPTS = 3
 _OPTION_NAMES = {
@@ -20,16 +25,26 @@ _OPTION_NAMES = {
 
 
 class MinerUError(RuntimeError):
+    from_provider = True
+
     def __init__(
         self,
         code: str,
         safe_message: str,
         *,
         retryable: bool = False,
+        reason: str | None = None,
     ) -> None:
         super().__init__(safe_message)
         self.code = code
+        self.reason = reason
         self.retryable = retryable
+
+
+def scrubbed_message(message: Any) -> str:
+    """只写进日志、不入库：去掉网址、键值对和长串，留下能看懂的那句话。"""
+    text = re.sub(r"\S*(?:://|[=@/\\])\S*|[A-Za-z0-9_\-]{16,}|\bsk-\S+", "…", str(message or ""))
+    return text[:160]
 
 
 class MinerUProtocolError(MinerUError):
@@ -256,9 +271,12 @@ class MinerUClient:
             if status["state"] == "done":
                 return status
             if status["state"] == "failed":
+                reason = message_reason(status.get("err_msg"))
+                LOGGER.warning("MinerU 解析失败：%s（%s）", reason, scrubbed_message(status.get("err_msg")))
                 raise MinerUJobFailed(
                     "MINERU_JOB_FAILED",
                     "MinerU parsing failed.",
+                    reason=reason,
                 )
             if self.config.poll_interval_seconds:
                 time.sleep(self.config.poll_interval_seconds)
@@ -342,6 +360,7 @@ class MinerUClient:
             )
         code = str(payload.get("code", ""))
         if code not in {"0", ""}:
+            LOGGER.warning("MinerU 拒绝请求：%s（%s）", scrubbed_message(code), scrubbed_message(payload.get("msg")))
             raise MinerUProtocolError(
                 code,
                 "MinerU rejected the request.",
@@ -413,4 +432,5 @@ class MinerUClient:
             "state": state,
             "full_zip_url": full_zip_url or None,
             "extract_progress": data.get("extract_progress"),
+            **({"err_msg": data.get("err_msg")} if state == "failed" else {}),
         }

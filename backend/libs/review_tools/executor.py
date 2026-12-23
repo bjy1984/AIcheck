@@ -94,6 +94,7 @@ def execute_node_tool_plan(
             continue
         outputs = []
         online_statuses: list[dict[str, Any]] = []
+        online_unresolved: list[dict[str, Any]] = []
         for tool_name in item.get("tools") or []:
             arguments = build_tool_arguments(
                 tool_name,
@@ -106,6 +107,8 @@ def execute_node_tool_plan(
             )
             if tool_name == "check_standard_version_active" and online_statuses:
                 arguments["onlineStatuses"] = online_statuses
+            if tool_name == "check_standard_version_active" and online_unresolved:
+                arguments["onlineUnresolved"] = online_unresolved
             tool_call_id = f"TOOL-{uuid4().hex[:16].upper()}"
             capture_context = (
                 RawCaptureContext(**{**raw_context.__dict__, "turn": turn})
@@ -143,6 +146,7 @@ def execute_node_tool_plan(
             outputs.append(output)
             if tool_name == "lookup_standard_status" and isinstance(output.get("lookups"), list):
                 online_statuses = [entry for entry in output["lookups"] if isinstance(entry, dict)]
+                online_unresolved = [entry for key in ("unresolved", "skipped") for entry in output.get(key) or [] if isinstance(entry, dict)]
         atomic_results.append(
             {
                 "atomicCheckId": item.get("atomicCheckId"),

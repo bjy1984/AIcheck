@@ -29,7 +29,8 @@ assert.equal(ndtSubmitBlockedReason('需补正', '上传成功'), '')
 
 // 上传侧的三种成因，各说各的
 assert.match(ndtSubmitBlockedReason('草稿', '上传中'), /还在上传/)
-assert.match(ndtSubmitBlockedReason('草稿', '识别失败'), /重新上传/)
+assert.match(ndtSubmitBlockedReason('草稿', '识别失败'), /重新识别/)
+assert.match(ndtSubmitBlockedReason('草稿', '识别失败', 'page_limit'), /200 页.*拆成几份/)
 assert.match(ndtSubmitBlockedReason('草稿', '失败重新上传'), /重新上传/)
 
 // 审批侧：已提交 / 已通过，要说清楚「不是你操作错了」

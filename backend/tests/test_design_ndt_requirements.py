@@ -79,7 +79,40 @@ def test_method_with_no_value_anywhere_still_counts_as_missing():
     assert details["acceptanceLevelMeetsRequirement"] is None
 
 
-@pytest.mark.parametrize("level", ["VIII", "12", "SMARTII", "Ⅰ/Ⅱ", "Ⅲ或Ⅱ", "Ⅲ或者Ⅱ", "不符合Ⅱ", "未达到Ⅱ", "不低于Ⅱ", "Ⅱ级不合格"])
+@pytest.mark.parametrize("level", ["VIII", "12", "SMARTII", "Ⅰ/Ⅱ", "Ⅲ或Ⅱ", "Ⅲ或者Ⅱ", "不符合Ⅱ", "未达到Ⅱ", "低于Ⅱ", "Ⅱ级不合格"])
 def test_unresolved_level_expression_cannot_be_extracted_as_passing_grade(level):
     text = f"GB/T 20801.1-2025。RT，检测比例100%，验收等级{level}级"
     assert review_ndt(text, PIPELINE)["result"] != "passed"
+
+
+# 以下原文来自 P-2026-7F7270 设计说明书第 2、3 页（12-23 审计：三处都写了要求，系统说没写）
+P2 = ("对接焊缝按《承压设备无损检测 第2部分：射线检测》NB/T47013.2-2015进行射线检测，检测比例不低于5%，其中固定焊的焊接接头"
+      "抽样检测比例应不少于检测数量的40%，其检查等级不得低于表43中的IV级，射线检测技术等级不低于AB级，合格级别不低于III级")
+P3_ROW = "LS-0011 蒸汽管道 194 1.25 192 1.2 岩棉 100 铝皮 洁净水 1.88 / / RT ≥5% III 蒸汽 / GC2 20GB/T8163-2018"
+P2_FORMULA = "管道应按GB/T20801.1-2025的规定Pt=1.5pS1/S2进行强度试验, 管道试验压力为1.88MPa"
+
+
+@pytest.mark.parametrize("text", [P2, P3_ROW])
+def test_real_design_wording_yields_ratio_and_level(text):
+    details = design_ndt_requirements(text)
+    assert details["methods"] == ["RT"]
+    assert (details["coveragePercent"], details["acceptanceLevel"]) == (5, "III")
+    assert details["acceptanceLevelMeetsRequirement"] is True
+
+
+def test_test_pressure_formula_is_not_penetrant_testing():
+    assert design_ndt_requirements(P2_FORMULA)["methods"] == []
+    assert design_ndt_requirements("pT = 1.5·p·S1/S2")["methods"] == []
+    assert design_ndt_requirements("PT 100%，Ⅰ级")["methods"] == ["PT"]
+
+
+@pytest.mark.parametrize("wording", ["不低于Ⅱ", "不得低于Ⅱ", "不应低于Ⅱ"])
+def test_minimum_acceptance_level_is_the_required_level(wording):
+    assert review_ndt(f"GB/T 20801.1-2025。RT，检测比例100%，合格级别{wording}级", PIPELINE)["result"] == "passed"
+    assert review_ndt(f"GB/T 20801.1-2025。UT，检测比例100%，合格级别{wording}级", PIPELINE)["result"] == "failed", "超声全检要Ⅰ级"
+
+
+@pytest.mark.parametrize("text", ["RT，检测比例100%，检查等级不得低于Ⅲ级", "RT 5% IIIA 蒸汽", "RT 5% II/III 蒸汽"])
+def test_other_grades_and_ambiguous_cells_are_not_acceptance_levels(text):
+    details = design_ndt_requirements(text)
+    assert details["acceptanceLevel"] is None and details["acceptanceLevelMeetsRequirement"] is None

@@ -425,6 +425,7 @@ def _business_checks(atomic: dict[str, Any]) -> list[dict[str, Any]]:
                     "expected": item.get("expected"),
                     "actual": item.get("actual"),
                     "missing": item.get("missing") is True,
+                    **({"humanReview": True, "reason": str(item.get("reason") or "")} if item.get("humanReview") is True else {}),
                 }
             )
     return output

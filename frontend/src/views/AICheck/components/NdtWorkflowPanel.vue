@@ -33,7 +33,8 @@ import { pendingNdtFilms, pendingNdtReports } from '@/utils/ndtReadiness'
 import { documentPipelineStatus } from '@/utils/documentPipelineStatus'
 import { plainWording } from '@/utils/reviewerWording'
 import {
-  canRetryDocumentUpload,
+  documentRetryLabel,
+  recognitionFailure,
   canSubmitNdtDocumentUpload,
   collectBatchSubmittableItems,
   ndtEditBlockedReason,
@@ -215,7 +216,9 @@ const atomicFileRows = computed(() =>
       canSubmit: canSubmitNdtDocumentUpload(approvalStatus, uploadStatus, !props.readOnly),
       submitBlockedReason: props.readOnly
         ? '当前项目为只读状态，不能提交文件。'
-        : ndtSubmitBlockedReason(approvalStatus, uploadStatus),
+        : ndtSubmitBlockedReason(approvalStatus, uploadStatus, file.ocrFailureReason),
+      retryLabel: documentRetryLabel(uploadStatus, file.ocrFailureReason),
+      failure: recognitionFailure(uploadStatus, file.ocrFailureReason),
       editBlockedReason: ndtEditBlockedReason(approvalStatus)
     }
   })
@@ -258,7 +261,7 @@ const submitAtomicFilesBatch = () => {
 }
 
 const retryAtomicFileUpload = (row: (typeof atomicFileRows.value)[number]) => {
-  if (canRetryDocumentUpload(row.uploadStatus)) emit('retryUpload', row.id)
+  if (row.retryLabel) emit('retryUpload', row.id)
 }
 
 const handleCreateFilm = async () => {
@@ -700,16 +703,19 @@ const handleRectifyNdt = async (rectificationId?: string) => {
             <span class="ndt-row-text">
               <strong>{{ row.fileName }}</strong>
               <small>{{ ndtFileSubtext(row) }}</small>
+              <small v-if="row.failure" class="file-failure-reason">
+                识别失败：{{ row.failure.message }}
+              </small>
             </span>
           </button>
           <ElButton
-            v-if="canRetryDocumentUpload(row.uploadStatus)"
+            v-if="row.retryLabel"
             type="danger"
             plain
             :disabled="loading"
             @click="retryAtomicFileUpload(row)"
           >
-            重新上传
+            {{ row.retryLabel }}
           </ElButton>
           <template v-else>
             <ElTag :type="getStatusTagType(row.approvalStatus)" size="small" effect="plain">
@@ -1071,6 +1077,12 @@ const handleRectifyNdt = async (rectificationId?: string) => {
   color: #667085;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 原因要看得全，手机上可以换行 */
+.ndt-row-text .file-failure-reason {
+  color: var(--el-color-danger, #d92d20);
+  white-space: normal;
 }
 
 .ndt-more {

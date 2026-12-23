@@ -46,13 +46,16 @@ def test_manual_limits_win_and_unknown_standard_adds_nothing():
 def test_certificate_below_limit_is_now_judged_not_evidence_insufficient():
     """端到端：以前只能报证据不足，现在能判不符合。"""
     item = _enrich_material_design_item(
-        {"componentItemId": "C1", "productName": "无缝钢管", "standardRef": "GB/T 8163-2018",
+        {"componentItemId": "C1", "productName": "无缝钢管", "specification": "Φ57×4.0", "standardRef": "GB/T 8163-2018",
          "materialGrade": "20", "requiredQuantitativeItems": ["tensileStrength"]}
     )
     certificate = {
-        "certificateNo": "ZL-001", "productName": "无缝钢管", "materialGrade": "20",
+        "certificateNo": "ZL-001", "productName": "无缝钢管", "specification": "57*4", "materialGrade": "20",
         "standardRef": "GB/T 8163-2018",
         "testResults": [{"itemCode": "tensileStrength", "value": 380}],  # 低于下限 410
     }
     outcome = evaluate_r16_quality_certificate_results({"designItems": [item], "qualityCertificates": [certificate]})
     assert outcome["result"] == "failed", outcome
+    # 要是因为数值不合格，不能是因为「证书没对上」（2026-12-23 以前两边都没写规格，这条一直是假绿）
+    comparison = outcome["numericResultMatrix"][0]["comparisons"]
+    assert [(entry["itemCode"], entry["passed"]) for entry in comparison if entry["actual"] is not None] == [("tensileStrength", False)]

@@ -334,6 +334,11 @@ export const checkReasonLabels: Record<string, string> = {
     '施工期只录在项目信息里、本节点资料里没有出处，不能据此判符合',
   document_pipeline_link_missing: '文件没有标明对应哪条管线，无法判定是否要求四级签字',
   // 标准版本在线核验（libs/standard_online_lookup.py）没核成时的原因
+  standard_status_unverified: '有标准查不到是否现行有效，需人工核对版本',
+  not_yet_effective_on_review_date: '标准已发布，但审查日还没实施，是否认可提前采用由人确认',
+  not_found: '官方平台没有收录该标准，需人工核对版本',
+  ambiguous: '官方平台返回多条结果，需人工确认是哪一版',
+  no_verdict: '官方平台没有给出状态，需人工核对版本',
   invalid_ref: '标准编号格式无法识别',
   no_year: '引用没有年份，无法判断是哪一版',
   online_lookup_disabled: '在线核验标准未启用，仅按本地标准时间线判定',

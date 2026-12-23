@@ -1324,6 +1324,7 @@ def check_standard_version_active(arguments: dict[str, Any]) -> dict[str, Any]:
         return insufficient("check_standard_version_active", arguments, "standard_version_facts_missing")
     references = with_online_statuses(references, list_of_dicts(arguments.get("onlineStatuses")))
     not_yet_effective_policy = "failed" if arguments.get("notYetEffectivePolicy") == "failed" else "human_review_required"
+    unresolved_reasons = {str(item.get("standardRef")): str(item.get("reason") or "") for item in list_of_dicts(arguments.get("onlineUnresolved"))}
     checks = []
     for index, item in enumerate(references, 1):
         effective = parse_date(item.get("effectiveFrom"))
@@ -1331,11 +1332,17 @@ def check_standard_version_active(arguments: dict[str, Any]) -> dict[str, Any]:
         status = normalize_value(item.get("status"), "text")
         active_status = status not in {"withdrawn", "废止", "obsolete", "replaced"}
         active_period = (effective is None or effective <= review_date) and (withdrawn is None or review_date < withdrawn)
-        entry = check(str(item.get("standardRef") or f"standard_{index}"), active_status and active_period, item, review_date)
+        # 时间线没收录、官网也没核到（平台断线、没收录该类标准、引用没写年份）：不知道是不是现行，
+        # 不能因为「不在废止名单里」就算有效。只有日期已经证明不在有效期内的才判不符合。
+        unverified = active_status and active_period and (status == "unknown" or (not status and effective is None and withdrawn is None))
+        entry = check(str(item.get("standardRef") or f"standard_{index}"), active_status and active_period and not unverified, item, review_date)
         not_yet_effective = (active_status and (withdrawn is None or review_date < withdrawn)
                              and effective is not None and review_date < effective)
+        if unverified:
+            entry["humanReview"] = True
+            entry["reason"] = unresolved_reasons.get(str(item.get("standardRef"))) or "standard_status_unverified"
         # 院级口径（libs/review_policies，standard_not_yet_effective_on_review_date）选「不符合」时按审查日现行版本判
-        if not_yet_effective and not_yet_effective_policy == "failed":
+        elif not_yet_effective and not_yet_effective_policy == "failed":
             entry["reason"] = "not_yet_effective_on_review_date"
         elif not_yet_effective:
             # 已发布、审查日还没实施：设计提前采用新版不是用了作废标准，算不算有效版本由人定（用户 2026-10-29）。
@@ -1349,7 +1356,12 @@ def check_standard_version_active(arguments: dict[str, Any]) -> dict[str, Any]:
     if pending and all(item.get("passed") or item.get("humanReview") for item in checks):
         output = result("check_standard_version_active", "human_review_required", facts={"input": facts}, checks=checks,
                         rule_version=rule_version(facts))
-        output["warnings"] = ["standard_not_yet_effective_on_review_date:" + ",".join(str(item.get("code")) for item in pending)]
+        early = [str(item.get("code")) for item in pending if item.get("reason") == "not_yet_effective_on_review_date"]
+        unverified_codes = [str(item.get("code")) for item in pending if item.get("reason") != "not_yet_effective_on_review_date"]
+        if unverified_codes:
+            output["facts"]["reason"] = "standard_status_unverified"
+        output["warnings"] = [f"{label}:" + ",".join(codes) for label, codes in (
+            ("standard_not_yet_effective_on_review_date", early), ("standard_status_unverified", unverified_codes)) if codes]
         return output
     return checked_result("check_standard_version_active", facts, checks)
 
@@ -1952,6 +1964,11 @@ def evaluate_design_special_requirements(arguments: dict[str, Any]) -> dict[str,
                 True,
             )
         ]
+        # 「没写要求」要能怪到设计头上才算不符合：认出了设计文件，且这项要求确实必须有。
+        # 泄漏试验只对泄漏危害性介质必须做，介质危害性资料没写时（requiredByMedium 为 None）先判证据不足。
+        unattributable = dict_value(domain.get("source")).get("designDocumentIdentified") is False
+        if domain.get("specified") is False and (unattributable or ("requiredByMedium" in domain and domain["requiredByMedium"] is None)):
+            domain_checks[0]["missing"] = True
         missing_paths: list[str] = []
         for path in required_paths:
             actual = read_path(domain, path)
@@ -2003,6 +2020,9 @@ def evaluate_design_special_requirements(arguments: dict[str, Any]) -> dict[str,
                 sorted(referenced_standards),
                 standard_ref,
             )
+            if unattributable and not reference_check.get("passed"):
+                reference_check["missing"] = True
+                unresolved_rules.append(str(rule.get("code") or f"rule_{index}"))
             evaluated = evaluate_rule_check(
                 {
                     **rule,
@@ -2021,15 +2041,15 @@ def evaluate_design_special_requirements(arguments: dict[str, Any]) -> dict[str,
                 evaluated["missing"] = True
                 unresolved_rules.append(str(rule.get("code") or f"rule_{index}"))
             standard_checks.extend([reference_check, evaluated])
-            if not reference_check.get("passed"):
+            if not reference_check.get("passed") and not reference_check.get("missing"):
                 violations.append(f"standard_not_referenced:{standard_ref}")
             if not evaluated.get("passed") and not evaluated.get("missing"):
                 violations.append(str(rule.get("code") or f"rule_{index}"))
 
         checks.extend([*domain_checks, *standard_checks])
         # 设计没有这项要求（specified 不是 True）才是实质不合规；必备字段没抽到是证据不足。
-        completeness_passed = bool(domain_checks[0].get("passed"))
-        missing_required = [item for item in domain_checks[1:] if not item.get("passed")]
+        completeness_passed = bool(domain_checks[0].get("passed") or domain_checks[0].get("missing"))
+        missing_required = [item for item in domain_checks if not item.get("passed")]
         compliance_passed = all(item.get("passed") or item.get("missing") for item in standard_checks)
         domain_result = "failed" if not completeness_passed or not compliance_passed else (
             "evidence_insufficient" if unresolved_rules or missing_required else "passed"

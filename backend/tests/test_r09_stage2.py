@@ -4,7 +4,12 @@ GDLNG 节点 9（2021 年的工程，照片 OCR）：规则要求设计引用 20
 又有一堆「值是空的」，15 项不过项全是假的；标准答案是证据不足。"""
 from __future__ import annotations
 
-from libs.review_orchestrator.design_facts import build_design_business_facts
+from libs.business_pack import load_business_pack
+from libs.review_orchestrator.design_facts import (
+    build_design_business_facts,
+    design_special_requirements,
+    frozen_special_requirement_rules,
+)
 from libs.review_orchestrator.design_judgment import special_requirement_judgment
 from libs.review_orchestrator.deterministic_tools import validate_evidence_grounding
 from libs.review_tools.business_tools import (
@@ -143,3 +148,37 @@ def test_only_nodes_8_and_9_get_a_judgment():
     five = build_design_business_facts(state, {"projectId": "P-1", "nodeId": 5, "inputDocumentVersionIds": ["V1"]})
     assert {fact["factId"] for fact in nine["judgment"]["claimedFacts"]} == {"requirement-ndt", "requirement-corrosion", "requirement-pressureTest", "requirement-leakTest"}
     assert "judgment" not in five
+
+
+def _r09(texts, pipelines, *, identified=True):
+    """从设计文字走到节点 9 的判定工具，不手塞事实键。"""
+    binding = next(item for item in load_business_pack("engineering_inspection_v1")["atomicCheckToolBindings"] if item["atomicCheckId"] == "AC-R09-01")
+    facts = {"designSpecialRequirements": design_special_requirements(texts, pipelines, source={"designDocumentIdentified": identified}),
+             "fixedClauses": {"designSpecialRequirementRules": frozen_special_requirement_rules()}}
+    return evaluate_design_special_requirements(build_tool_arguments(
+        "evaluate_design_special_requirements", binding, facts=facts, explicit={}, document_version_ids=[], evidence_facts=[], evidence_refs=[]))
+
+
+_DESIGN = ("依据 TSG 31-2025、GB/T 20801.1-2025。RT 检测比例20%，合格级别不低于Ⅱ级。防腐：涂层厚度不小于 200 μm。"
+           "液压试验，试验压力为设计压力的 1.5 倍，无泄漏。")
+
+
+def test_leak_test_not_mentioned_only_fails_when_the_medium_requires_it():
+    """12-23 审计：7F7270 是蒸汽管道，特性表气密栏填「/」，过去因为没写泄漏试验判成不符合。"""
+    base = {"pipelineId": "LS-0011", "pipelineGrade": "GC2", "designPressureMPa": 1.25, "medium": "蒸汽"}
+    result = _r09(_DESIGN, [base])
+    leak = next(item for item in result["domainResults"] if item["domain"] == "leakTest")
+    assert (leak["result"], result["result"]) == ("evidence_insufficient", "evidence_insufficient")
+    for required in ({"leakTestRequired": True}, {"mediumToxicity": "高度危害"}, {"mediumProperty": "易燃"}):
+        failed = _r09(_DESIGN, [{**base, **required}])
+        leak = next(item for item in failed["domainResults"] if item["domain"] == "leakTest")
+        assert (leak["result"], failed["result"]) == ("failed", "failed"), required
+
+
+def test_a_node_without_any_design_document_is_insufficient_not_a_design_violation():
+    """12-23 审计：6B15AE 节点 9 只挂了一张焊接工艺卡，过去判成「设计没规定检测要求」。"""
+    card = "焊接工艺卡 WPS-01 焊前除锈，焊丝 H08Mn2SiA"
+    result = _r09(card, [], identified=False)
+    assert result["result"] == "evidence_insufficient"
+    assert all(item["result"] == "evidence_insufficient" for item in result["domainResults"])
+    assert _r09(card, [], identified=True)["result"] == "failed", "认出是设计文件却没写要求，照旧不符合"

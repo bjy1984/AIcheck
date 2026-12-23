@@ -6318,11 +6318,43 @@ def qualification_certificate_no_candidate(text_items: list[tuple[str, dict[str,
 
 
 def qualification_organization_candidate(text_items: list[tuple[str, dict[str, Any]]]) -> dict[str, Any] | None:
-    return value_from_labeled_text(
-        text_items,
-        ["单位名称", "获证单位", "制造单位", "施工单位", "申请单位", "单位"],
-        max_length=80,
+    return labeled_organization(
+        text_items, ["单位名称", "机构名称", "企业名称", "获证单位", "持证单位", "制造单位", "施工单位", "申请单位", "单位"],
+        _ORGANIZATION_VALUE_RE, max_steps=5,
     ) or find_organization_fragment(text_items)
+
+
+# 单位／机关栏位的值必须长得像单位名。2026-12-23 审计：核准证 OCR 完全读对，抽出来却是
+# 「单位名称＝被评定为 A 级机构。」（「你单位被评定为…」里的「单位」被当成标签）、
+# 「发证机关＝发证日期：2022年08月19日」（发证机关后面是印章，取到了下一行）。抽不到就留空，不凑值。
+_ORGANIZATION_VALUE_RE = re.compile(
+    r"^[一-龥A-Za-z0-9（）()·&.\-\s]{2,60}(?:公司|集团|厂|院|所|中心|站|局|协会|学会|大学|学院|委员会|分公司|经营部|合作社)(?:[（(][^）)]{1,20}[）)])?$"
+)
+_AUTHORITY_VALUE_RE = re.compile(r"^[一-龥（）()]{2,40}(?:局|委员会|厅|协会|学会|中心|政府|研究院|检测院|检验院|院|部|公司)$")
+
+
+def labeled_organization(
+    text_items: list[tuple[str, dict[str, Any]]], labels: list[str], value_re: re.Pattern[str], *, max_steps: int
+) -> dict[str, Any] | None:
+    """「机构名称：某某公司」或标签单独一行、值在后几行。标签要在句首（或空白后），句子中间的「你单位」不算。"""
+    label_re = re.compile(rf"(?:^|[\s|｜])(?:{'|'.join(map(re.escape, labels))})(?:\s*[（(][^）)]*[）)])?(?:\s*[:：]\s*|\s+|$)")
+    for index, (text, fragment) in enumerate(text_items):
+        for line in str(text or "").splitlines() or [""]:
+            match = label_re.search(line)
+            if not match:
+                continue
+            value = line[match.end():].strip(" ：:，,")
+            if value:
+                # 一行里还有别的栏目时只取第一段
+                value = re.split(r"\s{2,}|[|｜；;]", value)[0].strip()
+                if value_re.match(value):
+                    return {"text": value, "fragment": fragment}
+                continue
+            for next_text, next_fragment in text_items[index + 1 : index + 1 + max_steps]:
+                candidate = str(next_text or "").strip(" ：:")
+                if value_re.match(candidate) and not any(label in candidate for label in labels):
+                    return {"text": candidate, "fragment": next_fragment}
+    return None
 
 
 # 「经审查，获准从事以下特种设备生产活动：」是一句**引导语**，不是字段标签。
@@ -6484,6 +6516,9 @@ def qualification_scope_candidate(
     而真正会去找许可项目的 find_license_scope_fragment 根本没机会跑
     —— 前一个分支已经返回了一个「看起来有值」的结果。
     """
+    approval = approval_scope_candidate(text_items)
+    if approval:
+        return approval
     from_table = license_scope_from_tables(result or {})
     if from_table:
         return from_table
@@ -6543,7 +6578,29 @@ def qualification_valid_until_candidate(text_items: list[tuple[str, dict[str, An
 
 
 def qualification_issuer_candidate(text_items: list[tuple[str, dict[str, Any]]]) -> dict[str, Any] | None:
-    return value_from_labeled_text(text_items, ["发证机关", "签发机构", "批准机关", "发证单位"], max_steps=5, max_length=80)
+    return labeled_organization(
+        text_items, ["发证机关", "审批机关", "签发机构", "批准机关", "核准机关", "颁发机关", "发证单位"], _AUTHORITY_VALUE_RE, max_steps=5)
+
+
+def approval_scope_candidate(text_items: list[tuple[str, dict[str, Any]]]) -> dict[str, Any] | None:
+    """检验检测机构核准证的核准项目：「1、CG-常规检测；」「核准项目代码 PA、AE、CG」，在「获准……」之后、机关或有效期之前。"""
+    titles = [index for index, (text, _) in enumerate(text_items) if re.search(r"^\W*特种设备检验检测机构核准证\W*$", text, re.MULTILINE)]
+    if not titles:
+        return None
+    parts: list[str] = []
+    first: dict[str, Any] | None = None
+    started = False
+    for text, fragment in text_items[titles[0]:]:
+        for line in text.splitlines():
+            if "获准" in line:
+                started = True
+                continue
+            if started and re.search(r"审批机关|发证机关|有效期", line):
+                return {"text": "；".join(parts)[:180], "fragment": first} if parts and first else None
+            if started and re.search(r"(?<![A-Za-z0-9])(?:CG|ECT|AE|TOFD|PA|MFL|TC|FD[12])(?![A-Za-z0-9])", line) and "备注" not in line:
+                parts.append(re.sub(r"^\d+\s*[、.．]\s*|核准项目代码\s*|[；;。\s]+$", "", line.strip()))
+                first = first or fragment
+    return None
 
 
 def qualification_issue_date_candidate(text_items: list[tuple[str, dict[str, Any]]]) -> dict[str, Any] | None:

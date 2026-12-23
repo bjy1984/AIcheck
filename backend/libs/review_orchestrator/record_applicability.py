@@ -43,7 +43,8 @@ def _matching_pipeline(object_id: Any, by_line: dict[str, dict[str, Any]]) -> di
     return pipeline if not diameter or diameter.group(1) == match.group("dn") else None
 
 
-def _leak_basis(pipeline: dict[str, Any]) -> str | None:
+def leak_test_basis(pipeline: dict[str, Any]) -> str | None:
+    """这条管线为什么必须做泄漏试验；设计资料没写依据返回 None（未知，不是不需要）。"""
     if pipeline.get("leakTestRequired") is True:
         return "design_leak_test_required"
     if any(word in str(pipeline.get("mediumProperty") or "") for word in ("有毒", "剧毒", "毒性")):
@@ -67,8 +68,8 @@ def _grounding_basis(pipeline: dict[str, Any]) -> str | None:
 
 
 _DOMAINS = {("r47", "staticGrounding"): _grounding_basis,
-            ("r66", "leakTestConditions"): _leak_basis,
-            ("r67", "leakTestMethod"): _leak_basis}
+            ("r66", "leakTestConditions"): leak_test_basis,
+            ("r67", "leakTestMethod"): leak_test_basis}
 
 
 def apply_record_applicability(facts: Any) -> Any:

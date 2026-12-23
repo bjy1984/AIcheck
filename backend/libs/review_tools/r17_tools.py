@@ -4,6 +4,7 @@ import re
 from typing import Any
 
 from libs.review_orchestrator.deterministic_tools import check, result
+from libs.review_tools.record_matching import absence_proven
 
 R17_RULE_VERSION = "r17-arrival-acceptance-tsg-d7006-2020-v1"
 _PASS = {"accepted", "approved", "qualified", "passed", "符合", "合格", "通过"}
@@ -25,8 +26,11 @@ def evaluate_r17_arrival_acceptance_batch_coverage(arguments: dict[str, Any]) ->
             incomplete = True
             status, reasons = "evidence_insufficient", ["design_item_identity_incomplete"]
         elif not matches:
-            failed = True
-            status, reasons = "failed", ["arrival_acceptance_record_missing"]
+            proven = absence_proven(item, records)
+            failed |= proven
+            incomplete |= not proven
+            status, reasons = ("failed", ["arrival_acceptance_record_missing"]) if proven else (
+                "evidence_insufficient", ["arrival_acceptance_record_not_matched"])
         elif len(matches) > 1 and not _has_unique_trace_match(item, matches):
             incomplete = True
             status, reasons = "evidence_insufficient", ["acceptance_record_match_ambiguous"]
@@ -127,8 +131,10 @@ def evaluate_r17_sampling_witness_chain(arguments: dict[str, Any]) -> dict[str, 
         applicable += 1
         witnesses, reports = _matches(item, witness_records), _matches(item, retest_reports)
         if not witnesses or not reports:
-            failed = True
-            status = "failed"
+            proven = (not witnesses and absence_proven(item, witness_records)) or (not reports and absence_proven(item, retest_reports))
+            failed |= proven
+            incomplete |= not proven
+            status = "failed" if proven else "evidence_insufficient"
         else:
             witness = witnesses[0]
             report = reports[0]

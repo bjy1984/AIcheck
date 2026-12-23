@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 
 import {
   canRetryDocumentUpload,
+  documentRetryLabel,
+  recognitionFailure,
   canSubmitDocumentUpload,
   canSubmitNdtDocumentUpload
 } from './documentUploadActions'
@@ -63,9 +65,20 @@ assert.equal(
   '上传成功'
 )
 
-// 「重新上传」按钮只在真的上传失败时出现——识别失败点它没有意义
+// 「重新上传」只在真的上传失败时出现；识别失败给的是「重新识别」（用服务器上的原件）
 assert.equal(canRetryDocumentUpload('识别失败'), false)
 assert.equal(canRetryDocumentUpload('失败重新上传'), true)
+
+assert.equal(documentRetryLabel('失败重新上传'), '重新上传')
+assert.equal(documentRetryLabel('识别失败'), '重新识别', '旧资料没有原因也能自己再试')
+assert.equal(documentRetryLabel('识别失败', 'service'), '重新识别')
+assert.equal(documentRetryLabel('上传成功'), '')
+// 再识别一次也不会变的，不给按钮，只说怎么处理
+for (const reason of ['page_limit', 'encrypted', 'empty', 'format', 'source_missing']) {
+  assert.equal(documentRetryLabel('识别失败', reason), '', reason)
+  assert.match(recognitionFailure('识别失败', reason)?.message || '', /上传/, reason)
+}
+assert.equal(recognitionFailure('上传成功', 'page_limit'), null)
 
 // 能否提交的口径不变：识别失败仍不能提交（这是业务判据，本次不动）
 assert.equal(canSubmitDocumentUpload(true, '识别失败'), false)

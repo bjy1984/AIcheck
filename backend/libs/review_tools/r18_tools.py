@@ -5,6 +5,7 @@ from typing import Any
 
 from libs.review_orchestrator.deterministic_tools import check, decimal, result
 from libs.review_tools.material_standard_profiles import resolve_material_standard_profile
+from libs.review_tools.record_matching import absence_proven
 
 R18_RULE_VERSION = "r18-material-retest-and-ndt-tsg-d7006-2020-v1"
 _PASS = {"accepted", "approved", "qualified", "passed", "符合", "合格", "通过"}
@@ -127,8 +128,11 @@ def evaluate_r18_material_test_results_and_traceability(arguments: dict[str, Any
         applicable += 1
         matches = _matches(item, reports)
         if not matches:
-            failed = True
-            matrix.append({"componentItemId": _id(item, index), "result": "failed", "reasonCodes": ["required_material_report_missing"]})
+            proven = absence_proven(item, reports)
+            failed |= proven
+            incomplete |= not proven
+            matrix.append({"componentItemId": _id(item, index), "result": "failed" if proven else "evidence_insufficient",
+                           "reasonCodes": ["required_material_report_missing" if proven else "required_material_report_not_matched"]})
             continue
         item_failed = item_incomplete = False
         comparisons = []
@@ -201,7 +205,10 @@ def _evaluate_report_completeness(arguments: dict[str, Any], *, report_kind: str
         required_items = _string_list(item.get("requiredRetestItems" if report_kind == "retest" else "requiredMaterialNdtMethods"))
         actual_items = {_norm(value) for report in matches for value in _string_list(report.get("testItems") or report.get("methods"))}
         missing_items = [value for value in required_items if _norm(value) not in actual_items]
-        if not matches or missing_items:
+        if not matches and not absence_proven(item, reports):
+            incomplete = True
+            status = "evidence_insufficient"
+        elif not matches or missing_items:
             failed = True
             status = "failed"
         elif not required_items:

@@ -8,7 +8,13 @@ import pytest
 from apps.api.mineru_ocr_routes import public_mineru_job
 from apps.worker import tasks
 from libs.db.repository import InMemoryRepository
-from libs.ocr_failover import observe_provider, select_qwen
+from libs.ocr_failover import (
+    message_reason,
+    observe_provider,
+    provider_stalled,
+    recognition_failure_category,
+    select_qwen,
+)
 
 
 def test_pending_deadline_survives_restart_and_resets_on_running(monkeypatch):
@@ -179,29 +185,87 @@ def test_ocr_lock_fails_closed_when_configured_database_unavailable(monkeypatch)
         pytest.fail('Cannot use a local lock on DB failure')
 
 
-@pytest.mark.parametrize('code', ['HTTP_401', 'HTTP_403', 'A0211'])
-def test_expired_mineru_token_switches_to_qwen(monkeypatch, code):
-    """令牌过期（2026-10-28、2026-12-11）时每份资料都失败；现在改走千问，并记下是令牌的问题。"""
-    from libs.integrations.mineru_client import MinerUProtocolError
-    job={'id':'AUTH-1','provider':'mineru','sourceType':'url','sourceUrl':'https://example.com/a.pdf'}
+def _failing_client(monkeypatch, exc):
     class Client:
-        def submit_url(self, *_a, **_k):raise MinerUProtocolError(code,'MinerU request failed.')
+        def submit_url(self, *_a, **_k):raise exc
     monkeypatch.setattr(tasks,'MinerUClient',Client)
     monkeypatch.setattr(tasks,'_persist_mineru_job',lambda job:None)
-    monkeypatch.setattr(tasks,'run_qwen_fallback_job',lambda job:{'status':'success'})
-    assert tasks.run_mineru_job(job)['status']=='success'
-    assert job['activeProvider']=='qwen'
-    assert job['fallback']['reason']=='MINERU_AUTH_FAILED'
+    calls=[]
+    monkeypatch.setattr(tasks,'run_qwen_fallback_job',lambda job:calls.append(job['id']) or {'status':'success'})
+    return {'id':'JOB-1','provider':'mineru','sourceType':'url','sourceUrl':'https://example.com/a.pdf','fileName':'a.pdf'},calls
 
 
-@pytest.mark.parametrize('code', ['HTTP_500', 'HTTP_429', 'MINERU_UPLOAD_FAILED', 'HTTP_404'])
-def test_other_mineru_errors_keep_their_own_handling(monkeypatch, code):
+@pytest.mark.parametrize(('code','reason'), [
+    ('HTTP_401','MINERU_AUTH_FAILED'),('HTTP_403','MINERU_AUTH_FAILED'),('A0211','MINERU_AUTH_FAILED'),
+    ('-60018','MINERU_DAILY_QUOTA_EXHAUSTED'),('-60005','MINERU_FILE_TOO_LARGE'),('-60010','MINERU_PARSE_FAILED'),
+    ('MINERU_RESPONSE_INVALID','MINERU_RESPONSE_INVALID'),('-60099','MINERU_CODE_60099'),
+])
+def test_failures_a_retry_cannot_fix_switch_to_qwen_at_once(monkeypatch, code, reason):
+    """令牌过期（2026-10-28、2026-12-11）、每日额度用完、解析失败：重试没用，马上改走千问并记下原因。"""
     from libs.integrations.mineru_client import MinerUProtocolError
-    job={'id':'OTHER-1','provider':'mineru','sourceType':'url','sourceUrl':'https://example.com/a.pdf'}
-    class Client:
-        def submit_url(self, *_a, **_k):raise MinerUProtocolError(code,'MinerU request failed.')
-    monkeypatch.setattr(tasks,'MinerUClient',Client)
-    monkeypatch.setattr(tasks,'_persist_mineru_job',lambda job:None)
-    monkeypatch.setattr(tasks,'run_qwen_fallback_job',lambda job:pytest.fail('只有令牌失效才直接切换'))
-    with pytest.raises(MinerUProtocolError):tasks.run_mineru_job(job)
-    assert 'activeProvider' not in job
+    job,calls=_failing_client(monkeypatch,MinerUProtocolError(code,'MinerU request failed.'))
+    assert tasks.run_ocr_job_with_failover(job)['status']=='success'
+    assert (job['activeProvider'],job['fallback']['reason'],calls)==('qwen',reason,['JOB-1'])
+
+
+@pytest.mark.parametrize('code', ['HTTP_500', 'HTTP_429', '-60009', 'MINERU_REQUEST_FAILED'])
+def test_temporary_failures_retry_first_then_switch(monkeypatch, code):
+    from libs.integrations.mineru_client import MinerUProtocolError
+    job,calls=_failing_client(monkeypatch,MinerUProtocolError(code,'MinerU request failed.',retryable=True))
+    for index in range(3):
+        with pytest.raises(MinerUProtocolError):tasks.run_ocr_job_with_failover(job,retry_index=index)
+    assert not calls and 'activeProvider' not in job
+    assert tasks.run_ocr_job_with_failover(job,retry_index=3)['status']=='success'
+    assert calls==['JOB-1'] and job['fallback']['reason']
+
+
+@pytest.mark.parametrize(('exc_args','file_name'), [
+    (('-60006',),'a.pdf'),(('-60004',),'a.pdf'),(('MINERU_JOB_FAILED','MINERU_FILE_ENCRYPTED'),'a.pdf'),(('-60002',),'a.zip'),
+])
+def test_qwen_is_not_called_when_it_cannot_help(monkeypatch, exc_args, file_name):
+    from libs.integrations.mineru_client import MinerUProtocolError
+    code,*reason=exc_args
+    job,calls=_failing_client(monkeypatch,MinerUProtocolError(code,'MinerU request failed.',reason=reason[0] if reason else None))
+    job['fileName']=file_name
+    with pytest.raises(MinerUProtocolError):tasks.run_ocr_job_with_failover(job)
+    assert not calls and 'activeProvider' not in job
+
+
+def test_our_own_failures_do_not_spend_qwen_calls(monkeypatch):
+    from libs.mineru_ocr import MinerUNormalizationError
+    job,calls=_failing_client(monkeypatch,MinerUNormalizationError('MINERU_SOURCE_MISSING','source missing'))
+    with pytest.raises(MinerUNormalizationError):tasks.run_ocr_job_with_failover(job)
+    job,calls=_failing_client(monkeypatch,MinerUNormalizationError('MINERU_ZIP_INVALID','bad archive'))
+    assert tasks.run_ocr_job_with_failover(job)['status']=='success', 'MinerU 交回来的结果包坏了，算 MinerU 的故障'
+    assert calls==['JOB-1']
+
+
+def test_running_without_progress_is_stalled_but_slow_progress_is_not(monkeypatch):
+    monkeypatch.setenv('AICHECK_MINERU_STALL_TIMEOUT_SECONDS','1800')
+    now=datetime.now(UTC);job={}
+    at=lambda minutes,pages:provider_stalled(job,'running',{'extracted_pages':pages},now=now+timedelta(minutes=minutes))
+    assert not at(0,1)
+    assert not at(29,1)
+    assert not at(40,2), '页数往前走了，重新计时——大文件本来就慢'
+    assert not at(69,2)
+    assert at(70,2)
+    provider_stalled(job,'pending',None,now=now)
+    assert 'stallWatch' not in job
+
+
+def test_failure_message_is_classified_and_never_stored_raw():
+    assert message_reason('number of pages exceeds limit (200)')=='MINERU_PAGE_LIMIT_EXCEEDED'
+    assert message_reason('文件页数超过限制')=='MINERU_PAGE_LIMIT_EXCEEDED'
+    assert message_reason('the file is encrypted')=='MINERU_FILE_ENCRYPTED'
+    assert message_reason('signed=https://secret.example&token=x')=='MINERU_PARSE_FAILED'
+    from libs.integrations.mineru_client import scrubbed_message
+    text=scrubbed_message('open failed signed=https://secret.example&token=sk-test-secret /data/a.pdf 0123456789abcdef0123')
+    assert text.startswith('open failed') and not any(x in text for x in ('secret','token','/data','0123456789'))
+
+
+def test_uploader_gets_a_category_they_can_act_on():
+    category=lambda **item:recognition_failure_category([item])
+    assert category(code='-60006',reason='MINERU_PAGE_LIMIT_EXCEEDED')=='page_limit'
+    assert category(code='QWEN_OCR_FAILED',reason='RuntimeError',fallbackReason='MINERU_FILE_UNREADABLE')=='unreadable'
+    assert category(code='QWEN_OCR_FAILED',reason='HTTP_500',fallbackReason='MINERU_SERVICE_UNAVAILABLE')=='service'
+    assert recognition_failure_category(None)=='service'

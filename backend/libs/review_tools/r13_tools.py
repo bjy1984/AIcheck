@@ -167,11 +167,13 @@ def evaluate_r13_supervision_certificate_completeness(arguments: dict[str, Any])
             )
             continue
 
-        failed = True
+        # 一份监检证书都没读到，可能是没交，也可能是没识别出来：证据不足；读到了但都不是这一批才是不符合
+        failed |= bool(certificates)
+        incomplete |= not certificates
         reason = "supervision_certificate_missing" if not certificates else "supervision_certificate_not_covering_item"
         checks.append(check(f"component_{index}_supervision_certificate_coverage", False, None, {"granularity": granularity, "traceValue": trace_value}))
         coverage_matrix.append(
-            {**classification, "result": "failed", "traceValue": trace_value, "reasonCodes": [reason]}
+            {**classification, "result": "failed" if certificates else "evidence_insufficient", "traceValue": trace_value, "reasonCodes": [reason]}
         )
 
     if failed:
@@ -279,10 +281,11 @@ def evaluate_r13_type_test_coverage(arguments: dict[str, Any]) -> dict[str, Any]
             )
             continue
 
-        failed = True
+        failed |= bool(reports)
+        incomplete |= not reports
         reason = "type_test_report_missing" if not reports else "type_test_report_not_covering_item"
         checks.append(check(f"component_{index}_type_test_coverage", False, None, "covering_type_test_report"))
-        coverage_matrix.append({**classification, "result": "failed", "reasonCodes": [reason]})
+        coverage_matrix.append({**classification, "result": "failed" if reports else "evidence_insufficient", "reasonCodes": [reason]})
 
     if failed:
         business_result = "failed"

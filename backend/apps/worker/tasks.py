@@ -131,10 +131,12 @@ from libs.ocr_accuracy_pipeline import (
     validated_ocr_fields,
 )
 from libs.ocr_failover import (
-    REASON_AUTH_FAILED,
     MinerUPendingTimeout,
-    is_auth_failure,
+    MinerUStalled,
+    failover_reason,
+    failure_reason,
     observe_provider,
+    provider_stalled,
     select_qwen,
 )
 from libs.ocr_runtime import (
@@ -1929,10 +1931,14 @@ def run_mineru_job(job: dict[str, Any]) -> dict[str, Any]:
                 stage="poll",
                 progress=_mineru_progress_value(status),
             )
-            should_switch = observe_provider(job, str(status.get("state") or "unknown"))
+            state = str(status.get("state") or "unknown")
+            should_switch = observe_provider(job, state)
+            stalled = provider_stalled(job, state, status.get("extract_progress"))
             _persist_mineru_job(job)
             if should_switch:
                 raise MinerUPendingTimeout("MinerU pending budget exhausted")
+            if stalled:
+                raise MinerUStalled("MinerU stopped making progress")
 
         provider_result = client.wait_for_result(
             submission,
@@ -1993,20 +1999,33 @@ def run_mineru_job(job: dict[str, Any]) -> dict[str, Any]:
             result["metadata"] = metadata
         metadata["artifactReferences"] = deepcopy(artifact_references)
         return result
-    except MinerUPendingTimeout:
-        select_qwen(job)
-        _persist_mineru_job(job)
-        return run_qwen_fallback_job(job)
-    except MinerUError as exc:
-        if not is_auth_failure(exc):
-            raise
-        # 令牌过期/失效：重试没有用，这份资料改走千问；health_watch 会另外告警要换令牌
-        select_qwen(job, reason=REASON_AUTH_FAILED)
+    except MinerUPendingTimeout as exc:
+        select_qwen(job, reason=exc.code)
         _persist_mineru_job(job)
         return run_qwen_fallback_job(job)
     finally:
         if source_temp_root is not None:
             shutil.rmtree(source_temp_root, ignore_errors=True)
+
+
+def run_ocr_job_with_failover(job: dict[str, Any], *, retry_index: int = 0, can_retry: bool = True) -> dict[str, Any]:
+    """MinerU 办不成就改走千问，原因记在 job.fallback。
+
+    以前只有令牌失效和排队超时会切换；每日额度用完、解析失败、服务一直连不上都直接判识别失败
+    （2026-12-23 审计：生产 76 笔 MinerU 失败，千问只接手 15 笔）。令牌失效由 health_watch 另外告警。
+    """
+    try:
+        return run_mineru_job(job)
+    except (MinerUError, MinerUNormalizationError) as exc:
+        # 供应商还在跑、只是这一轮等不到，要接着等原批次；其他可重试的故障先重试 3 次
+        waiting = exc.code == "MINERU_JOB_TIMEOUT" and bool(job.get("providerTaskId"))
+        retries_left = can_retry and retry_index < _mineru_retry_limit(provider_wait=waiting)
+        reason = failover_reason(job, exc, retries_left=retries_left)
+        if not reason:
+            raise
+        select_qwen(job, reason=reason)
+        _persist_mineru_job(job)
+        return run_qwen_fallback_job(job)
 
 
 def dispatch_slice_for_knowledge_file(
@@ -2027,6 +2046,15 @@ def dispatch_slice_for_knowledge_file(
     return task_dispatcher.dispatch_slice(
         str(knowledge_file["id"]), expect_parse_result_id=expect_parse_result_id
     )
+
+
+def _mineru_retry_limit(*, provider_wait: bool = False) -> int:
+    if not provider_wait:
+        return 3
+    try:
+        return min(48, max(3, int(os.getenv("AICHECK_MINERU_WAIT_RETRIES", "24"))))
+    except ValueError:
+        return 24
 
 
 def _mineru_failure_code(job: dict[str, Any], exc: Exception) -> str:
@@ -2118,8 +2146,11 @@ def _execute_mineru_ocr_extract(
         progress=1,
     )
     _persist_mineru_job(job)
+    task_request = getattr(self, "request", None)
+    retry_index = int(getattr(task_request, "retries", 0) or 0)
+    called_directly = bool(getattr(task_request, "called_directly", False))
     try:
-        result = run_mineru_job(job)
+        result = run_ocr_job_with_failover(job, retry_index=retry_index, can_retry=not called_directly)
         assert_pipeline_lock_owned()
         result_record = repo.finish_ocr_job_record(job, result)
         _finalize_mineru_pipeline(job, result, result_record)
@@ -2221,22 +2252,15 @@ def _execute_mineru_ocr_extract(
                 "retryable": retryable,
                 "stage": failed_stage,
                 "exceptionType": exc.__class__.__name__,
-                "reason": safe_reason(getattr(exc, "code", None))
-                or safe_reason(getattr(exc, "reason", None)),
+                "reason": safe_reason(failure_reason(exc)),
+                # 千问也没成功时，MinerU 当初为什么失败同样要留着
+                **({"fallbackReason": job["fallback"].get("reason")} if isinstance(job.get("fallback"), dict) else {}),
             }
         ]
-        retry_index = int(getattr(self.request, "retries", 0) or 0)
-        called_directly = bool(
-            getattr(self.request, "called_directly", False)
-        )
         # Provider queue latency is not a parsing failure. Resume its checkpoint
         # with a separate, bounded budget instead of uploading another batch.
         provider_wait = code == "MINERU_JOB_TIMEOUT" and bool(job.get("providerTaskId"))
-        try:
-            wait_retries = min(48, max(3, int(os.getenv("AICHECK_MINERU_WAIT_RETRIES", "24"))))
-        except ValueError:
-            wait_retries = 24
-        retry_limit = wait_retries if provider_wait else 3
+        retry_limit = _mineru_retry_limit(provider_wait=provider_wait)
         if job.get("activeProvider") == "qwen":
             # MinerU may already have used many retries before the rollout.
             retry_limit = retry_index + max(0, 3 - int(job.get("qwenAttemptCount") or 1))
