@@ -880,6 +880,32 @@ def test_两个审核人并发批准只创建一个账号和一个项目成员(_
     assert len(members) == 1
 
 
+def test_施工方负责人不能审监检人员的申请():
+    """2026-12-22 审计：施工方负责人照抄监检单位名就能批准监检账号，等于自己派人审自己。"""
+    member = next(m for m in repo.state["project_members"] if m.get("id") == "PM-P")
+    member["isProjectLeader"] = True
+    token = _make_link(username="plain-a")["data"]["token"]
+    inspector = _apply(token, username="applicant-insp", role="inspection")["data"]["requestId"]
+    worker = _apply(token, username="applicant-worker")["data"]["requestId"]
+
+    def review(request_id: str, username: str, **body) -> dict:
+        return client.post(
+            f"/api/projects/{PROJECT_A}/registration-requests/{request_id}/review",
+            json=body, headers=_headers(username),
+        ).json()
+
+    listed = client.get(
+        f"/api/projects/{PROJECT_A}/registration-requests", headers=_headers("plain-a")
+    ).json()["data"]["items"]
+    blocked = {item["id"]: item["reviewBlockedReason"] for item in listed}
+    assert blocked[inspector] and not blocked[worker]
+    assert review(inspector, "plain-a", approved=True)["code"] != 0
+    assert review(inspector, "plain-a", approved=False, reason="不要")["code"] != 0, "也不能替监检方拒绝"
+    assert not any(u.get("username") == "applicant-insp" for u in repo.state["users"])
+    assert review(worker, "plain-a", approved=True)["code"] == 0, "自己这边的人照常能审"
+    assert review(inspector, "admin-registration", approved=True)["code"] == 0
+
+
 def test_别的项目的负责人不能审核():
     token = _make_link()["data"]["token"]
     request_id = _apply(token, username="applicant-cross")["data"]["requestId"]

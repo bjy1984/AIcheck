@@ -19,7 +19,6 @@ from libs.contracts.responses import fail, ok, server_time
 from libs.db.repository import flush_state, repo
 from libs.name_release import release_username
 from libs.security.auth import (
-    DEFAULT_INITIAL_PASSWORD,
     hash_password,
     is_platform_admin,
     password_strength_errors,
@@ -110,7 +109,7 @@ def create_platform_institute(
         tenant_id = f"TENANT-{code}-{suffix}"
     if conflict := institutes.username_conflict_message(username, for_tenant=tenant_id):
         return fail(errors.CONFLICT, request, http_status=409, message=conflict)
-    password = str(body.get("adminPassword") or "").strip() or DEFAULT_INITIAL_PASSWORD
+    password = str(body.get("adminPassword") or "").strip()
     if problems := password_strength_errors(username, password):
         return fail(errors.VALIDATION_ERROR, request, message="初始密码不符合要求。", data={"problems": problems})
 
@@ -207,7 +206,7 @@ def add_platform_institute_admin(
         return fail(errors.VALIDATION_ERROR, request, message="请填写院管理员用户名。")
     if conflict := institutes.username_conflict_message(username, for_tenant=tenant_id):
         return fail(errors.CONFLICT, request, http_status=409, message=conflict)
-    password = str(body.get("password") or "").strip() or DEFAULT_INITIAL_PASSWORD
+    password = str(body.get("password") or "").strip()
     if problems := password_strength_errors(username, password):
         return fail(errors.VALIDATION_ERROR, request, message="初始密码不符合要求。", data={"problems": problems})
 
@@ -234,13 +233,13 @@ def reset_platform_institute_admin_password(
     body: dict[str, Any] = Body(default_factory=dict),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    """院管理员忘了密码：平台重置成新的初始密码，下次登录必须先改；已登录的会话立即失效。"""
+    """院管理员忘了密码：平台重置成平台填的新密码，下次登录必须先改；已登录的会话立即失效。"""
     if error := _guard(request):
         return error
     _, error = _institute_or_error(request, tenant_id)
     if error:
         return error
-    password = str(body.get("password") or "").strip() or DEFAULT_INITIAL_PASSWORD
+    password = str(body.get("password") or "").strip()
     if problems := password_strength_errors(username, password):
         return fail(errors.VALIDATION_ERROR, request, message="新密码不符合要求。", data={"problems": problems})
 

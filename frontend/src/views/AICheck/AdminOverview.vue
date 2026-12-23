@@ -145,6 +145,7 @@ import type { ActionCode, ExportTask, Project, RoleCode } from '@/types/aicheck'
 import { useUserStore } from '@/store/modules/user'
 import { actionLabel, actionLabelWithCode } from '@/utils/actionLabels'
 import { getAicheckErrorMessage } from '@/utils/aicheckError'
+import { randomInitialPassword } from '@/utils/initialPassword'
 import { getAicheckRoleLabel } from '@/utils/roleAccess'
 import AuditSummaryGrid, { type AuditSummaryCard } from './components/AuditSummaryGrid.vue'
 import StaticPageShell from './components/StaticPageShell.vue'
@@ -2559,6 +2560,8 @@ const resetUserForm = () => {
   userOperationError.value = ''
 }
 
+let generatedPassword = ''
+
 const openUserDialog = (row?: AdminUser) => {
   resetUserForm()
   userDialogMode.value = row ? 'edit' : 'create'
@@ -2574,8 +2577,9 @@ const openUserDialog = (row?: AdminUser) => {
     userForm.status = row.status
     userForm.etag = row.etag || ''
   } else {
-    // 预设初始密码只留在后端；这里留空，不把它打包进前端、也不明文显示。
-    userForm.password = ''
+    // 每个账号给一个随机初始密码，管理员抄给对方。
+    generatedPassword = randomInitialPassword()
+    userForm.password = generatedPassword
   }
   userDialogVisible.value = true
 }
@@ -2596,9 +2600,8 @@ const handleSaveUser = async () => {
     ElMessage.warning('该角色必须绑定组织')
     return
   }
-  // 新增时留空：后端用预设初始密码建账号，并要求首次登录先改密。
   const initialPassword = userForm.password.trim()
-  if (initialPassword && initialPassword.length < 6) {
+  if ((initialPassword || userDialogMode.value === 'create') && initialPassword.length < 6) {
     ElMessage.warning('密码至少 6 位')
     return
   }
@@ -2614,7 +2617,12 @@ const handleSaveUser = async () => {
       orgName: org?.name,
       isOrgLeader: userForm.isOrgLeader,
       status: userForm.status,
-      password: initialPassword || undefined
+      password: initialPassword || undefined,
+      // 用的是随机生成的密码：对方首次登录须改成自己的
+      mustChangePassword:
+        userDialogMode.value === 'create' && initialPassword === generatedPassword
+          ? true
+          : undefined
     }
     const res =
       userDialogMode.value === 'create'
@@ -6173,14 +6181,17 @@ onMounted(() => {
           <ElFormItem :label="userDialogMode === 'create' ? '初始密码' : '重置密码'">
             <ElInput
               v-model="userForm.password"
-              show-password
+              :show-password="userDialogMode === 'edit'"
               autocomplete="new-password"
               :placeholder="
                 userDialogMode === 'create'
-                  ? '至少 6 位；留空则使用系统默认初始密码，用户首次登录须改密'
+                  ? '至少 6 位'
                   : '至少 6 位；留空则不修改，填写后用户须首次改密'
               "
             />
+            <small v-if="userDialogMode === 'create'">
+              已随机生成，请抄给对方；用这个密码首次登录后须改成自己的。
+            </small>
           </ElFormItem>
         </ElForm>
         <template #footer>

@@ -18,7 +18,7 @@
 
 ## 开启和关闭
 
-API 工作目录为 `/app` 时，开关文件为 `/app/output/data-services-noauth.enabled`，内容必须是 `enabled`。默认关闭；每次请求读取开关，变更无需重启。
+API 工作目录为 `/app` 时，开关文件为 `/app/output/data-services-noauth.enabled`，内容必须是 `enabled`。默认关闭；每次请求读取开关，变更无需重启。**写入 24 小时后自动失效**（曾在生产忘关近三个月），要继续测就重新写一次；开着时巡检会告警。
 
 当前服务器挂载的宿主目录为 `/home/dev-bjy/aicheck-data/files/output`。可由服务器管理员执行：
 

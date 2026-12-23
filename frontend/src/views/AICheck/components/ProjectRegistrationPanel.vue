@@ -423,7 +423,10 @@ const handleReview = async (item: RegistrationRequestItem, approved: boolean) =>
       </ElTableColumn>
       <ElTableColumn label="操作" width="110" fixed="right">
         <template #default="{ row }">
-          <template v-if="row.status === '待审核'">
+          <small v-if="row.status === '待审核' && row.reviewBlockedReason" class="reviewed-hint">
+            {{ row.reviewBlockedReason }}
+          </small>
+          <template v-else-if="row.status === '待审核'">
             <ElButton
               link
               type="primary"

@@ -33,6 +33,7 @@ import {
 import type { Institute } from '@/api/aicheck/platform'
 import { useUserStoreWithOut } from '@/store/modules/user'
 import { getAicheckErrorMessage } from '@/utils/aicheckError'
+import { randomInitialPassword } from '@/utils/initialPassword'
 import {
   ADMIN_BOUNDARY_BADGE,
   ADMIN_BOUNDARY_TITLE,
@@ -78,7 +79,13 @@ const form = reactive({ code: '', name: '', adminUsername: '', adminName: '', ad
 let createKey = ''
 
 const openCreate = () => {
-  Object.assign(form, { code: '', name: '', adminUsername: '', adminName: '', adminPassword: '' })
+  Object.assign(form, {
+    code: '',
+    name: '',
+    adminUsername: '',
+    adminName: '',
+    adminPassword: randomInitialPassword()
+  })
   createError.value = ''
   createKey = `institute-create-${Date.now()}`
   createOpen.value = true
@@ -94,8 +101,8 @@ const submitCreate = async () => {
     createError.value = '请填写特检院名称和院管理员用户名。'
     return
   }
-  if (form.adminPassword && form.adminPassword.length < 6) {
-    createError.value = '初始密码至少 6 位，或留空使用系统默认初始密码。'
+  if (form.adminPassword.length < 6) {
+    createError.value = '初始密码至少 6 位。'
     return
   }
   creating.value = true
@@ -107,7 +114,7 @@ const submitCreate = async () => {
         name: form.name.trim(),
         adminUsername: form.adminUsername.trim(),
         adminName: form.adminName.trim() || undefined,
-        adminPassword: form.adminPassword || undefined
+        adminPassword: form.adminPassword
       },
       { idempotencyKey: createKey }
     )
@@ -214,7 +221,7 @@ const openAdminDialog = (mode: 'add' | 'reset', item: Institute) => {
   Object.assign(adminForm, {
     username: mode === 'reset' ? item.adminUsernames[0] || '' : '',
     name: '',
-    password: ''
+    password: randomInitialPassword()
   })
   adminError.value = ''
   adminKey = `institute-admin-${mode}-${item.id}-${Date.now()}`
@@ -227,8 +234,8 @@ const submitAdminDialog = async () => {
     adminError.value = adminDialog.value === 'add' ? '请填写院管理员用户名。' : '请选择院管理员。'
     return
   }
-  if (adminForm.password && adminForm.password.length < 6) {
-    adminError.value = '密码至少 6 位，或留空使用系统默认初始密码。'
+  if (adminForm.password.length < 6) {
+    adminError.value = '密码至少 6 位。'
     return
   }
   adminSaving.value = true
@@ -240,7 +247,7 @@ const submitAdminDialog = async () => {
         {
           username: adminForm.username.trim(),
           name: adminForm.name.trim() || undefined,
-          password: adminForm.password || undefined
+          password: adminForm.password
         },
         { idempotencyKey: adminKey }
       )
@@ -249,7 +256,7 @@ const submitAdminDialog = async () => {
       await resetInstituteAdminPasswordApi(
         target.id,
         adminForm.username,
-        { password: adminForm.password || undefined },
+        { password: adminForm.password },
         { idempotencyKey: adminKey }
       )
       ElMessage.success('已重置。该管理员已登录的会话已失效，下次登录须修改密码。')
@@ -417,13 +424,13 @@ onMounted(load)
         <ElFormItem label="院管理员姓名（选填）">
           <ElInput v-model="form.adminName" maxlength="40" />
         </ElFormItem>
-        <ElFormItem label="初始密码（选填）">
+        <ElFormItem label="初始密码">
           <ElInput
             v-model="form.adminPassword"
-            show-password
             autocomplete="new-password"
-            placeholder="至少 6 位；留空使用系统默认初始密码。首次登录都须修改"
+            placeholder="至少 6 位"
           />
+          <small class="muted">已随机生成，请抄给院管理员；首次登录须修改。</small>
         </ElFormItem>
       </ElForm>
       <p v-if="createError" class="error" role="alert">{{ createError }}</p>
@@ -462,13 +469,13 @@ onMounted(load)
             />
           </ElSelect>
         </ElFormItem>
-        <ElFormItem :label="adminDialog === 'add' ? '初始密码（选填）' : '新密码（选填）'">
+        <ElFormItem :label="adminDialog === 'add' ? '初始密码' : '新密码'">
           <ElInput
             v-model="adminForm.password"
-            show-password
             autocomplete="new-password"
-            placeholder="至少 6 位；留空使用系统默认初始密码。下次登录须修改"
+            placeholder="至少 6 位"
           />
+          <small class="muted">已随机生成，请抄给院管理员；下次登录须修改。</small>
         </ElFormItem>
       </ElForm>
       <p v-if="adminError" class="error" role="alert">{{ adminError }}</p>

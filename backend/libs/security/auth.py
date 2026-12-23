@@ -20,7 +20,6 @@ JWT_SECRET = "aicheck-dev-secret-change-me-unsafe"
 JWT_ALGORITHM = "HS256"
 JWT_ISSUER = "aicheck-api"
 JWT_AUDIENCE = "aicheck-frontend"
-DEFAULT_INITIAL_PASSWORD = "anyuekeji.123"
 ROLE_DEFAULT_PATHS = {
     "inspection": "/ai-review-b",
     "contractor": "/workbench/contractor",
@@ -209,6 +208,9 @@ def user_record_by_username(username: str | None, *, tenant_id: str | None = Non
     if persistent:
         return persistent
     if not demo_users_enabled() or not username:
+        return None
+    # 库里有这个账号、只是停用了：不能退回同名的演示账号，否则「停用」等于没停用
+    if persistent_user_by_username(username, enabled_only=False, tenant_id=effective_tenant):
         return None
     demo_user = USERS.get(username)
     if demo_user and tenant_id_for_record(demo_user) == effective_tenant:

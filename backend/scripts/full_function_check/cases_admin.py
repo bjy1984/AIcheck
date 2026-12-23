@@ -100,7 +100,7 @@ def create_user(ctx: Context) -> None:
     no_org = admin.call(
         "POST",
         "/api/admin/users",
-        json={"username": username + "_x", "name": "无单位", "role": "contractor"},
+        json={"username": username + "_x", "name": "无单位", "role": "contractor", "password": NEW_PASSWORD_1},
     )
     check(no_org.code == 40001, f"不填单位应被拒，实际 {no_org.brief()}")
     data = admin.ok(
@@ -316,6 +316,8 @@ def registration(ctx: Context) -> None:
             "role": "contractor",
             "password": NEW_PASSWORD_1,
             "displayName": "验收申请人",
+            # 用前面建的验收单位，收尾时会一起删掉
+            "orgName": str(ctx.need("admin_org").get("name") or ""),
         },
     )
     check(applied.code == 0, f"申请提交失败：{applied.brief()}")
@@ -325,7 +327,8 @@ def registration(ctx: Context) -> None:
     reviewed = admin.call(
         "POST",
         f"/api/projects/{project['id']}/registration-requests/{request_id}/review",
-        json={"approved": True},
+        # 单位和项目里填的不同：审核人明确选「算作新单位」
+        json={"approved": True, "confirmNewOrg": True},
     )
     if reviewed.code != 0 and "组织" in reviewed.message:
         skip(f"项目缺施工方组织，审批不了：{reviewed.brief()}")

@@ -133,6 +133,19 @@ def _guard(request: Request, project_id: str):
     return actor, None
 
 
+def _review_block_reason(actor: dict[str, Any] | None, record: dict[str, Any]) -> str:
+    """这个人能不能审这条申请；能就返回空串，不能就返回给人看的原因。
+
+    监检人员是来审施工、无损、建设方资料的。让施工方的负责人批准监检账号，
+    等于让他自己派人审自己。
+    """
+    if str(record.get("role")) != "inspection":
+        return ""
+    if str((actor or {}).get("role")) in {"admin", "inspection"}:
+        return ""
+    return "监检人员的申请要由监检方的项目负责人或系统管理员审核。"
+
+
 def _registration_flush_records(
     *,
     invite: dict[str, Any] | None = None,
@@ -539,7 +552,7 @@ def registration_status(request: Request, token: str, body: dict[str, Any] = Bod
 
 @project_registration_router.get("/projects/{project_id}/registration-requests")
 def list_registration_requests(request: Request, project_id: str, status: str | None = None):
-    _, error = _guard(request, project_id)
+    actor, error = _guard(request, project_id)
     if error:
         return error
     role_orgs = _project_role_org_names(repo.require_project(project_id))
@@ -548,6 +561,7 @@ def list_registration_requests(request: Request, project_id: str, status: str | 
             **{k: v for k, v in item.items() if k != "passwordHash"},  # 哈希不出接口
             # 审核人一眼看出申请单位和项目已有单位是否一致
             "projectOrgName": role_orgs.get(str(item.get("role")), ""),
+            "reviewBlockedReason": _review_block_reason(actor, item),
         }
         for item in repo.state.get(REQUESTS, [])
         if str(item.get("projectId")) == str(project_id)
@@ -622,6 +636,8 @@ def _review_registration_request_locked(
         return fail(
             errors.CONFLICT, request, http_status=409, message=f"该申请已{record.get('status')}。"
         )
+    if blocked := _review_block_reason(actor, record):
+        return fail(errors.FORBIDDEN, request, http_status=403, message=blocked)
 
     approved = bool(body.get("approved"))
     reason = str(body.get("reason") or "").strip()

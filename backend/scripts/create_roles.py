@@ -407,6 +407,9 @@ def apply_role_bootstrap_to_state(
         role_doc = role_record(role, spec)
         existing_user = next((item for item in repo.state["users"] if item.get("username") == user["username"]), None)
         password_action = "created"
+        if existing_user and existing_user.get("status"):
+            # 管理员停用过的内置账号，重启时不能又自动启用
+            user["status"] = existing_user["status"]
         if existing_user and existing_user.get("passwordHash") and not rotate_passwords:
             user["passwordHash"] = existing_user["passwordHash"]
             password_action = "preserved"

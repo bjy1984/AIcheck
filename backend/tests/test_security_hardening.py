@@ -201,12 +201,24 @@ def test_admin_user_creation_accepts_any_six_character_password() -> None:
     assert verify_password("weak12", user["passwordHash"])
 
 
-def test_admin_user_created_with_the_default_password_must_change_it_first() -> None:
-    """预设初始密码写在代码里、人人可知：这类账号首次登录必须先改密码（2026-09-24 确认）。"""
+def test_admin_user_needs_an_initial_password() -> None:
+    """初始密码必须由管理员给，不再有写在代码里的预设值。"""
     response = client.post(
         "/api/admin/users",
-        headers={"If-Match": "*", "Idempotency-Key": "default-pw-user"},
-        json={"username": "default-pw-user", "name": "Default", "role": "admin"},
+        headers={"If-Match": "*", "Idempotency-Key": "no-pw-user"},
+        json={"username": "no-pw-user", "name": "Default", "role": "admin"},
+    )
+    assert payload(response)["code"] != 0
+    assert not any(user.get("username") == "no-pw-user" for user in repo.state["users"])
+
+
+def test_admin_user_created_with_a_generated_password_must_change_it_first() -> None:
+    """页面随机生成的初始密码经过管理员的手：首次登录必须先改（沿用 2026-09-24 的约定）。"""
+    response = client.post(
+        "/api/admin/users",
+        headers={"If-Match": "*", "Idempotency-Key": "generated-pw-user"},
+        json={"username": "generated-pw-user", "name": "Default", "role": "admin",
+              "password": "k7mw2xqd", "mustChangePassword": True},
     )
     body = payload(response)
     assert body["code"] == 0

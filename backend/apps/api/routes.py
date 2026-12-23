@@ -339,7 +339,6 @@ from libs.runtime_database_scope import runtime_database_scope
 from libs.runtime_readiness import production_runtime_status
 from libs.security.actions import canonical_path
 from libs.security.auth import (
-    DEFAULT_INITIAL_PASSWORD,
     ROLE_DEFAULT_PATHS,
     USERS,
     authenticate,
@@ -28200,8 +28199,6 @@ def create_admin_user(
         if role not in ROLE_ACTIONS:
             return fail(errors.VALIDATION_ERROR, request, message="角色不存在。")
         password = str(body.get("password") or body.get("initialPassword") or "").strip()
-        if not password:
-            password = DEFAULT_INITIAL_PASSWORD
         password_errors = password_strength_errors(username, password)
         if password_errors:
             return fail(
@@ -28218,7 +28215,8 @@ def create_admin_user(
             return org_error
         user = build_admin_user_record({**body, "password": password}, org=org)
         user["authVersion"] = 1
-        user["mustChangePassword"] = password == DEFAULT_INITIAL_PASSWORD  # 预设初始密码人人可知：首次登录必须先改
+        # 页面随机生成的初始密码经过管理员的手，首次登录要改；管理员自己定的口令按原约定不强制
+        user["mustChangePassword"] = bool(body.get("mustChangePassword"))
         repo.state["users"].insert(0, user)
         institutes.register_username(username, current_tenant_id())  # 用户名全平台唯一、登录按它找院
         upsert_admin_config_user(user)

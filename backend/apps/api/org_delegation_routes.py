@@ -84,7 +84,12 @@ def assign_member_role(
     body: dict[str, Any] = Body(default_factory=dict),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    from apps.api.routes import idempotent
+    from apps.api.routes import (
+        BUSINESS_ROLE_ORG_TYPES,
+        find_org_unit,
+        idempotent,
+        org_type_matches_role,
+    )
 
     actor, error = _guard(request, org_id)
     if error:
@@ -107,6 +112,14 @@ def assign_member_role(
         return fail(errors.FORBIDDEN, request, http_status=403, message="不能修改自己的角色。")
     if str(target.get("role")) in PROTECTED_ROLES:
         return fail(errors.FORBIDDEN, request, http_status=403, message="不能修改管理员的角色。")
+
+    if role not in BUSINESS_ROLE_ORG_TYPES:
+        return fail(errors.VALIDATION_ERROR, request, message="角色不存在。")
+    # 监检人员只能出自监检单位。不查的话，施工单位的负责人能把自己人改成监检人员——
+    # 等于自己派人审自己的资料（2026-12-22 审计）。
+    org_type = (find_org_unit(org_id, None) or {}).get("type")
+    if role == "inspection" and not org_type_matches_role(role, org_type):
+        return fail(errors.FORBIDDEN, request, http_status=403, message="只有监检单位的成员才能设为监检人员。")
 
     def produce():
         before = target.get("role")

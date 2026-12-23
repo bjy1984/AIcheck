@@ -2,16 +2,25 @@
 
 Enable by writing `enabled` to output/data-services-noauth.enabled in the API
 working directory. Remove the file to restore authentication without restart.
+The switch turns itself off 24 hours after the file was written: it once stayed on
+in production from 09-29 to 12-22 because nobody remembered it, and anonymous OCR
+uploads are billed per page. Rewrite the file to extend a test by another day.
 Anonymous OCR jobs use a shared test identity; existing users' jobs remain private.
 """
 import re
+import time
 from pathlib import Path
 
 ACTOR = 'internal-data-services-test'
+SWITCH = 'output/data-services-noauth.enabled'
+MAX_AGE_SECONDS = 24 * 3600
 
 def enabled():
     try:
-        return Path('output/data-services-noauth.enabled').read_text().strip() == 'enabled'
+        switch = Path(SWITCH)
+        if time.time() - switch.stat().st_mtime > MAX_AGE_SECONDS:
+            return False
+        return switch.read_text().strip() == 'enabled'
     except OSError:
         return False
 

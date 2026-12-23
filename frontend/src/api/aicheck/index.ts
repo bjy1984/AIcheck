@@ -675,6 +675,8 @@ export type AdminUserSavePayload = {
   status?: AdminUser['status']
   password?: string
   initialPassword?: string
+  /** 首次登录须先改密码（用随机生成的初始密码时带上） */
+  mustChangePassword?: boolean
 }
 
 export type AdminProjectDetailPayload = {
@@ -3669,6 +3671,8 @@ export type RegistrationRequestItem = {
   approvedOrgName?: string
   /** 项目上该角色已登记的单位，用来比对 */
   projectOrgName?: string
+  /** 你不能审这条时的原因；空串表示能审 */
+  reviewBlockedReason?: string
   status: '待审核' | '已通过' | '已拒绝'
   createdAt: string
   rejectReason?: string

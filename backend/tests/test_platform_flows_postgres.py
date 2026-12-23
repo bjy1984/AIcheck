@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import app
 from libs.db.repository import InMemoryRepository, repo
-from libs.security.auth import DEFAULT_INITIAL_PASSWORD
 from scripts.migrate_backend import apply_migrations
 
 pytestmark = pytest.mark.skipif(
@@ -25,6 +24,7 @@ pytestmark = pytest.mark.skipif(
 client = TestClient(app)
 PLATFORM = {"Authorization": "Bearer dev-token-admin"}
 TENANT = "TENANT-PGT"
+FIRST_PASSWORD = "pg-first-1"
 
 
 def ok(response) -> dict:
@@ -56,15 +56,15 @@ def test_开通院_反馈审批_AI修复_口径_删除院_全程按真库落库(
         repo.flush_to_sync_postgres(selected_state_keys={"rule_versions"}, selected_singleton_keys=set())
 
         ok(client.post("/api/platform/institutes", headers=keyed(PLATFORM, "i1"),
-                       json={"code": "PGT", "name": "真库测试院", "adminUsername": "pg-admin"}))
+                       json={"code": "PGT", "name": "真库测试院", "adminUsername": "pg-admin", "adminPassword": FIRST_PASSWORD}))
         ok(client.post(f"/api/platform/institutes/{TENANT}/admins", headers=keyed(PLATFORM, "i2"),
-                       json={"username": "pg-admin-2"}))
+                       json={"username": "pg-admin-2", "password": FIRST_PASSWORD}))
         ok(client.post("/api/platform/institutes/sync-rules", headers=keyed(PLATFORM, "i3"), json={}))
 
-        first = ok(client.post("/api/auth/login", json={"username": "pg-admin", "password": DEFAULT_INITIAL_PASSWORD}))
+        first = ok(client.post("/api/auth/login", json={"username": "pg-admin", "password": FIRST_PASSWORD}))
         assert first["user"]["tenantId"] == TENANT
         ok(client.post("/api/auth/change-password", headers={"Authorization": f"Bearer {first['token']}"},
-                       json={"currentPassword": DEFAULT_INITIAL_PASSWORD, "newPassword": "pg-secret-1"}))
+                       json={"currentPassword": FIRST_PASSWORD, "newPassword": "pg-secret-1"}))
         institute = {"Authorization": f"Bearer {ok(client.post('/api/auth/login', json={'username': 'pg-admin', 'password': 'pg-secret-1'}))['token']}"}
 
         feedback_id = ok(client.post("/api/user-feedback", headers=keyed(institute, "f1"),
@@ -128,10 +128,10 @@ def test_合并_不采纳_仍有问题重开_再确认关闭_都按真库落库(
         repo.reset()
         repo.configure_sync_postgres(isolated_postgres_url)
         ok(client.post("/api/platform/institutes", headers=keyed(PLATFORM, "i1"),
-                       json={"code": "PGT", "name": "真库测试院", "adminUsername": "pg-admin"}))
-        first = ok(client.post("/api/auth/login", json={"username": "pg-admin", "password": DEFAULT_INITIAL_PASSWORD}))
+                       json={"code": "PGT", "name": "真库测试院", "adminUsername": "pg-admin", "adminPassword": FIRST_PASSWORD}))
+        first = ok(client.post("/api/auth/login", json={"username": "pg-admin", "password": FIRST_PASSWORD}))
         ok(client.post("/api/auth/change-password", headers={"Authorization": f"Bearer {first['token']}"},
-                       json={"currentPassword": DEFAULT_INITIAL_PASSWORD, "newPassword": "pg-secret-1"}))
+                       json={"currentPassword": FIRST_PASSWORD, "newPassword": "pg-secret-1"}))
         institute = {"Authorization": f"Bearer {ok(client.post('/api/auth/login', json={'username': 'pg-admin', 'password': 'pg-secret-1'}))['token']}"}
 
         def feedback(content: str, key: str) -> str:

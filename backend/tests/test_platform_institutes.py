@@ -343,11 +343,11 @@ def test_平台对特检院的每个操作都不留标错院的记录():
     repo.state.setdefault("rule_versions", []).append(
         {"id": "RV-PLATFORM-T1", "ruleId": "R24", "status": "published", "tenantId": configured_tenant_id()})
     data(client.post("/api/platform/institutes", headers=PLATFORM, json={
-        "code": "QDTJ", "name": "青岛特检院", "adminUsername": "qdns", "adminName": "牛帅"}))
+        "code": "QDTJ", "name": "青岛特检院", "adminUsername": "qdns", "adminName": "牛帅", "adminPassword": _default_password()}))
     assert_every_institute_persists()
     data(client.post("/api/platform/institutes/TENANT-QDTJ/admins", headers=PLATFORM,
-                     json={"username": "qdns-2", "name": "第二管理员"}))
-    data(client.post("/api/platform/institutes/TENANT-QDTJ/admins/qdns/reset-password", headers=PLATFORM, json={}))
+                     json={"username": "qdns-2", "name": "第二管理员", "password": _default_password()}))
+    data(client.post("/api/platform/institutes/TENANT-QDTJ/admins/qdns/reset-password", headers=PLATFORM, json={"password": _default_password()}))
     data(client.post("/api/platform/institutes/TENANT-QDTJ/status", headers=PLATFORM, json={"status": "disabled"}))
     data(client.post("/api/platform/institutes/TENANT-QDTJ/status", headers=PLATFORM, json={"status": "active"}))
     data(client.post("/api/platform/institutes/sync-rules", headers=PLATFORM, json={}))
@@ -356,9 +356,7 @@ def test_平台对特检院的每个操作都不留标错院的记录():
 
 
 def _default_password() -> str:
-    from libs.security.auth import DEFAULT_INITIAL_PASSWORD
-
-    return DEFAULT_INITIAL_PASSWORD
+    return "qd-first-1"
 
 def test_开通特检院后新院里的记录都能按新院落库():
     """2026-11-04 生产：开通特检院全部报「服务内部错误」。院管理员的审计记录标的是平台院，
@@ -367,7 +365,7 @@ def test_开通特检院后新院里的记录都能按新院落库():
     from libs import institutes
 
     data(client.post("/api/platform/institutes", headers=PLATFORM, json={
-        "code": "QDTJ", "name": "青岛特检院", "adminUsername": "qdtj-admin", "adminName": "牛帅"}))
+        "code": "QDTJ", "name": "青岛特检院", "adminUsername": "qdtj-admin", "adminName": "牛帅", "adminPassword": _default_password()}))
     with institutes.tenant_scope("TENANT-QDTJ") as state:
         repo.current_persistence_documents({"users", "audit_logs"})
         audits = [row for row in state["audit_logs"] if row.get("objectType") == "User" or row.get("action", "").startswith("平台")]
@@ -377,7 +375,7 @@ def test_开通特检院后新院里的记录都能按新院落库():
 
 def test_没有项目的特检院可以删除_用户名让出_有项目的不能删():
     data(client.post("/api/platform/institutes", headers=PLATFORM, json={
-        "code": "UYS", "name": "test2", "adminUsername": "test2", "adminName": "测试"}))
+        "code": "UYS", "name": "test2", "adminUsername": "test2", "adminName": "测试", "adminPassword": _default_password()}))
     gone = data(client.delete("/api/platform/institutes/TENANT-UYS", headers=PLATFORM))
     assert gone["releasedUsernames"] == ["test2"]
     assert_every_institute_persists()
@@ -390,14 +388,14 @@ def test_没有项目的特检院可以删除_用户名让出_有项目的不能
                                json={"status": "active"})) != 0, "删了不能再启用"
     # 删了的院代码可以再用：新院另开分区，不接手旧院的数据
     again = data(client.post("/api/platform/institutes", headers=PLATFORM, json={
-        "code": "UYS", "name": "test2 再开", "adminUsername": "x-admin"}))["institute"]
+        "code": "UYS", "name": "test2 再开", "adminUsername": "x-admin", "adminPassword": _default_password()}))["institute"]
     assert again["id"] == "TENANT-UYS-2" and again["code"] == "UYS" and again["userCount"] == 1
     clash = client.post("/api/platform/institutes", headers=PLATFORM, json={
-        "code": "UYS", "name": "撞代码", "adminUsername": "y-admin"})
+        "code": "UYS", "name": "撞代码", "adminUsername": "y-admin", "adminPassword": _default_password()})
     assert code_of(clash) != 0 and "用过了" in clash.json()["message"], "没删除的院代码仍唯一"
     # 用户名让出了，另开一个院可以用回 test2
     data(client.post("/api/platform/institutes", headers=PLATFORM, json={
-        "code": "UYS3", "name": "test2 重开", "adminUsername": "test2"}))
+        "code": "UYS3", "name": "test2 重开", "adminUsername": "test2", "adminPassword": _default_password()}))
     assert data(login("test2", _default_password()))["user"]["tenantId"] == "TENANT-UYS3"
 
     token = open_gdtj()

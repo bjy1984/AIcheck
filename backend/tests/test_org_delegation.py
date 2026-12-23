@@ -123,6 +123,18 @@ def test_不能授出管理员角色():
         assert response.json()["code"] != 0, f"{role} 被授出去了，这是提权通道"
 
 
+def test_施工单位负责人不能把自己人改成监检人员():
+    """2026-12-22 审计：等于自己派人审自己的资料。"""
+    for role in ("inspection", "不存在的角色"):
+        response = client.post(
+            f"/api/org-units/{ORG_A}/members/U-A-MEMBER/role",
+            json={"role": role},
+            headers=_headers("a-lead"),
+        )
+        assert response.json()["code"] != 0, role
+    assert next(u for u in repo.state["users"] if u["id"] == "U-A-MEMBER")["role"] == "contractor"
+
+
 def test_不能改自己():
     response = client.post(
         f"/api/org-units/{ORG_A}/members/U-A-LEAD/role",
