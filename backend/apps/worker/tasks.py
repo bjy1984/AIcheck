@@ -130,7 +130,13 @@ from libs.ocr_accuracy_pipeline import (
     validate_batch_output,
     validated_ocr_fields,
 )
-from libs.ocr_failover import MinerUPendingTimeout, observe_provider, select_qwen
+from libs.ocr_failover import (
+    REASON_AUTH_FAILED,
+    MinerUPendingTimeout,
+    is_auth_failure,
+    observe_provider,
+    select_qwen,
+)
 from libs.ocr_runtime import (
     ocr_runtime_config,
     official_ocr_enabled,
@@ -1989,6 +1995,13 @@ def run_mineru_job(job: dict[str, Any]) -> dict[str, Any]:
         return result
     except MinerUPendingTimeout:
         select_qwen(job)
+        _persist_mineru_job(job)
+        return run_qwen_fallback_job(job)
+    except MinerUError as exc:
+        if not is_auth_failure(exc):
+            raise
+        # 令牌过期/失效：重试没有用，这份资料改走千问；health_watch 会另外告警要换令牌
+        select_qwen(job, reason=REASON_AUTH_FAILED)
         _persist_mineru_job(job)
         return run_qwen_fallback_job(job)
     finally:

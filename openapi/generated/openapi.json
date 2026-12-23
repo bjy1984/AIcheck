@@ -17626,7 +17626,7 @@
     },
     "/api/mcp/data-services": {
       "delete": {
-        "operationId": "mcp_api_mcp_data_services_delete",
+        "operationId": "mcp_api_mcp_data_services_post",
         "responses": {
           "200": {
             "content": {
@@ -17640,7 +17640,7 @@
         "summary": "Mcp"
       },
       "get": {
-        "operationId": "mcp_api_mcp_data_services_delete",
+        "operationId": "mcp_api_mcp_data_services_post",
         "responses": {
           "200": {
             "content": {
@@ -17654,7 +17654,7 @@
         "summary": "Mcp"
       },
       "post": {
-        "operationId": "mcp_api_mcp_data_services_delete",
+        "operationId": "mcp_api_mcp_data_services_post",
         "responses": {
           "200": {
             "content": {
@@ -25086,6 +25086,90 @@
         ]
       }
     },
+    "/api/projects/{project_id}/member-accounts": {
+      "get": {
+        "description": "「邀请成员」里列出本项目的施工方、无损检测、建设方成员，标出能不能重置密码。",
+        "operationId": "list_project_member_accounts_api_projects__project_id__member_accounts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Project Member Accounts"
+      }
+    },
+    "/api/projects/{project_id}/member-accounts/{user_id}/reset-password": {
+      "post": {
+        "operationId": "reset_project_member_password_api_projects__project_id__member_accounts__user_id__reset_password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Project Member Password"
+      }
+    },
     "/api/projects/{project_id}/members": {
       "get": {
         "operationId": "list_project_members_api_projects__project_id__members_get",
@@ -30735,6 +30819,55 @@
           }
         },
         "summary": "Submit Registration"
+      }
+    },
+    "/api/registration-links/{token}/status": {
+      "post": {
+        "description": "申请人凭用户名＋申请时设的口令查审核结果。\n\n审核通过前没有账号、登录不了，原来申请人只能干等，被拒了也看不到理由。\n要验口令：不然拿着链接就能挨个试用户名，看到别人的拒绝理由。\n用户名不存在和口令不对回同一句话。",
+        "operationId": "registration_status_api_registration_links__token__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Registration Status"
       }
     },
     "/api/review-assistant/preferences": {
@@ -51384,6 +51517,90 @@
         ]
       }
     },
+    "/projects/{project_id}/member-accounts": {
+      "get": {
+        "description": "「邀请成员」里列出本项目的施工方、无损检测、建设方成员，标出能不能重置密码。",
+        "operationId": "list_project_member_accounts_projects__project_id__member_accounts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Project Member Accounts"
+      }
+    },
+    "/projects/{project_id}/member-accounts/{user_id}/reset-password": {
+      "post": {
+        "operationId": "reset_project_member_password_projects__project_id__member_accounts__user_id__reset_password_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reset Project Member Password"
+      }
+    },
     "/projects/{project_id}/members": {
       "get": {
         "operationId": "list_project_members_projects__project_id__members_get",
@@ -57033,6 +57250,55 @@
           }
         },
         "summary": "Submit Registration"
+      }
+    },
+    "/registration-links/{token}/status": {
+      "post": {
+        "description": "申请人凭用户名＋申请时设的口令查审核结果。\n\n审核通过前没有账号、登录不了，原来申请人只能干等，被拒了也看不到理由。\n要验口令：不然拿着链接就能挨个试用户名，看到别人的拒绝理由。\n用户名不存在和口令不对回同一句话。",
+        "operationId": "registration_status_registration_links__token__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "title": "Token",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Registration Status"
       }
     },
     "/review-assistant/preferences": {

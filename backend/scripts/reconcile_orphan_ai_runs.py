@@ -134,7 +134,7 @@ def main() -> int:
     hours = 2.0
     if "--hours" in sys.argv:
         hours = float(sys.argv[sys.argv.index("--hours") + 1])
-    load_state()
+    load_state({"ai_runs", "review_runs", "model_call_attempts"})  # 与下面 flush 的范围一致；别载整库
     actions = plan(repo.state, hours=hours)
     print(f"[{server_time()}] 孤儿 AI 运行 {len(actions)} 条（推理中超过 {hours} 小时）")
     for action in actions:

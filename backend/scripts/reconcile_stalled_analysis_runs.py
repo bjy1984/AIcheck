@@ -48,7 +48,8 @@ def main() -> int:
     if "--minutes" in sys.argv:
         minutes = int(sys.argv[sys.argv.index("--minutes") + 1])
 
-    load_state()
+    # 与下面 flush 的范围一致；别载整库
+    load_state({"project_analysis_runs", "project_analysis_events"})
     runs = repo.state.get("project_analysis_runs") or []
     pending = [r for r in runs if str(r.get("phase") or "") not in TERMINAL_PHASES]
     print(f"[{server_time()}] 非终态运行 {len(pending)} 个（共 {len(runs)} 个）")

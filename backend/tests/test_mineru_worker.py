@@ -436,7 +436,7 @@ def test_nonretryable_mineru_failure_is_persisted_without_secret(
     class FakeClient:
         def submit_url(self, *_args, **_kwargs):
             raise MinerUProtocolError(
-                "A0202",
+                "-60005",  # 文件过大；令牌类错误（A0202 等）会改走千问，见 test_ocr_failover
                 "MinerU rejected the request.",
                 retryable=False,
             )
@@ -454,7 +454,7 @@ def test_nonretryable_mineru_failure_is_persisted_without_secret(
     assert output["jobId"] == job["id"]
     assert output["status"] == "failed"
     diagnostic = output["diagnostics"][0]
-    assert diagnostic["code"] == "A0202"
+    assert diagnostic["code"] == "-60005"
     assert diagnostic["level"] == "error"
     assert diagnostic["retryable"] is False
     assert diagnostic["stage"] == "submit"

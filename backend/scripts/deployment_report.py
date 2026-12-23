@@ -70,6 +70,10 @@ MUTATION_HEADER_EXEMPT_URLS = {
     # 这份名单比对的是**源码里的原样字符串**，不是后端的路由模板——
     # 两份名单是两个口径，加豁免时都得加。
     "/api/registration-links/${encodeURIComponent(token)}/apply",
+    # 申请人凭用户名＋密码查进度：同样没有账号，只查询、不写状态。
+    "/api/registration-links/${encodeURIComponent(token)}/status",
+    # 负责人替成员重置密码：响应里有一次性临时密码，带幂等键会被存进重放缓存（见 ONE_TIME_SECRET_ROUTES）。
+    "/api/projects/${encodeURIComponent(projectId)}/member-accounts/${encodeURIComponent(userId)}/reset-password",
 }
 PUBLIC_MUTATION_ROUTES = {
     ("POST", "/mock/user/login"),
@@ -95,6 +99,16 @@ PUBLIC_MUTATION_ROUTES = {
     # 闸门是**审核**——提交只是排队，不产生任何可用凭证。
     ("POST", "/registration-links/{token}/apply"),
     ("POST", "/api/registration-links/{token}/apply"),
+    # 申请人查自己的申请进度：没有账号，用 POST 只为不把密码放进网址；只查询，失败次数有限流。
+    ("POST", "/registration-links/{token}/status"),
+    ("POST", "/api/registration-links/{token}/status"),
+}
+# 响应里带一次性秘密的写接口：**故意**不做幂等重放，否则秘密会原样落库、可被重放。
+# 只豁免幂等检查；动作登记（api.action-coverage）照查，不能借这份名单绕过权限。
+# 与 apps/api/main.py 的 ONE_TIME_SECRET_PATH 是同一批接口，两边一起改。
+ONE_TIME_SECRET_ROUTES = {
+    ("POST", "/projects/{project_id}/member-accounts/{user_id}/reset-password"),
+    ("POST", "/api/projects/{project_id}/member-accounts/{user_id}/reset-password"),
 }
 READ_ONLY_POST_ROUTES = {
     # 一条提示词安装 skill：只签一条 10 分钟的链接返回，不写任何状态（路由在 ephemeral 集合里）。
@@ -3822,6 +3836,8 @@ def backend_mutation_idempotency_check(route_source: Any | None = None) -> dict[
                 category = "public"
             elif key in READ_ONLY_POST_ROUTES:
                 category = "read-only-post"
+            elif key in ONE_TIME_SECRET_ROUTES:
+                category = "one-time-secret"
             elif "idempotent" in called_names:
                 category = "direct"
             elif calls_trusted_idempotent_delegate(endpoint, source):
@@ -3839,7 +3855,7 @@ def backend_mutation_idempotency_check(route_source: Any | None = None) -> dict[
     missing = [route for route in routes if route["category"] == "missing"]
     direct = [route for route in routes if route["category"] == "direct"]
     delegated = [route for route in routes if route["category"] == "delegated"]
-    exempt = [route for route in routes if route["category"] in {"public", "read-only-post"}]
+    exempt = [route for route in routes if route["category"] in {"public", "read-only-post", "one-time-secret"}]
     status = "pass" if not missing else "fail"
     return {
         "name": "api.mutation-idempotency",

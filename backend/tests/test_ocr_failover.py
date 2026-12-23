@@ -177,3 +177,31 @@ def test_ocr_lock_fails_closed_when_configured_database_unavailable(monkeypatch)
     monkeypatch.setitem(sys.modules,'psycopg',SimpleNamespace(connect=unavailable,Error=Exception))
     with pytest.raises(PipelineLockUnavailable), pipeline_lock('failover-test',keepalive=True):
         pytest.fail('Cannot use a local lock on DB failure')
+
+
+@pytest.mark.parametrize('code', ['HTTP_401', 'HTTP_403', 'A0211'])
+def test_expired_mineru_token_switches_to_qwen(monkeypatch, code):
+    """令牌过期（2026-10-28、2026-12-11）时每份资料都失败；现在改走千问，并记下是令牌的问题。"""
+    from libs.integrations.mineru_client import MinerUProtocolError
+    job={'id':'AUTH-1','provider':'mineru','sourceType':'url','sourceUrl':'https://example.com/a.pdf'}
+    class Client:
+        def submit_url(self, *_a, **_k):raise MinerUProtocolError(code,'MinerU request failed.')
+    monkeypatch.setattr(tasks,'MinerUClient',Client)
+    monkeypatch.setattr(tasks,'_persist_mineru_job',lambda job:None)
+    monkeypatch.setattr(tasks,'run_qwen_fallback_job',lambda job:{'status':'success'})
+    assert tasks.run_mineru_job(job)['status']=='success'
+    assert job['activeProvider']=='qwen'
+    assert job['fallback']['reason']=='MINERU_AUTH_FAILED'
+
+
+@pytest.mark.parametrize('code', ['HTTP_500', 'HTTP_429', 'MINERU_UPLOAD_FAILED', 'HTTP_404'])
+def test_other_mineru_errors_keep_their_own_handling(monkeypatch, code):
+    from libs.integrations.mineru_client import MinerUProtocolError
+    job={'id':'OTHER-1','provider':'mineru','sourceType':'url','sourceUrl':'https://example.com/a.pdf'}
+    class Client:
+        def submit_url(self, *_a, **_k):raise MinerUProtocolError(code,'MinerU request failed.')
+    monkeypatch.setattr(tasks,'MinerUClient',Client)
+    monkeypatch.setattr(tasks,'_persist_mineru_job',lambda job:None)
+    monkeypatch.setattr(tasks,'run_qwen_fallback_job',lambda job:pytest.fail('只有令牌失效才直接切换'))
+    with pytest.raises(MinerUProtocolError):tasks.run_mineru_job(job)
+    assert 'activeProvider' not in job

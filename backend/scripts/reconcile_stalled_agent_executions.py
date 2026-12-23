@@ -41,7 +41,7 @@ def main() -> int:
         threshold = float(sys.argv[sys.argv.index("--seconds") + 1])
     apply_changes = "--apply" in sys.argv
 
-    load_state()
+    load_state({"agent_executions", "review_messages"})  # 与下面 flush 的范围一致；别载整库
     now = time.time()
     stalled = []
     for record in repo.state.get("agent_executions", []):

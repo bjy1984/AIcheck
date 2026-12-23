@@ -1,8 +1,10 @@
-# MinerU 排队超时切换千问 OCR
+# MinerU 排队超时或令牌失效时切换千问 OCR
 
 ## 行为
 
 默认先使用 MinerU 精准解析 VLM。连续 `pending` 达到 `AICHECK_MINERU_PENDING_TIMEOUT_SECONDS`（默认 60 秒，0 表示立即切换）后，在同一个 OCR job 内切换千问。`pendingSince` 和 `activeProvider` 持久化；重启不重置持续排队计时，千问重试不重新提交 MinerU。进入 running/converting 时清除排队计时，仍使用原解析超时策略。
+
+令牌失效（HTTP 401/403，或正文 A0202/A0211）时立即切换，不等排队超时：重试同一把令牌没有用。`fallback.reason` 记 `MINERU_AUTH_FAILED`，排队超时记 `MINERU_PENDING_TIMEOUT`。其他错误（5xx、429、上传失败、文件本身的问题）仍走原来的重试。切换只是让资料不停摆，千问按页收费，仍要尽快换令牌——`scripts/health_watch.py` 每 10 分钟检查一次令牌并告警。
 
 切换会停止本系统的 MinerU 轮询和重试。官方公开 API 未确认取消接口，因此 `fallback.remoteCancellation=unsupported`，不宣称官方任务已取消。切换后的执行只接收千问结果。
 

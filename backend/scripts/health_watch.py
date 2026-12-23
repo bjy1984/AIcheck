@@ -18,6 +18,10 @@ OCR 成功但切片空转、向量化配置丢失、报审被永久拦下——
 每条都给出**当前值和判据**，不合格时写进 /home/dev-bjy/health-alert.log，
 并把最近一次结果写到 /home/dev-bjy/health-status.txt（人和脚本都能读）。
 
+只写日志等于没人知道：2026-12 令牌过期让生产 OCR 停了十几天，夜间探针也没跑，
+日志里天天有 ⚠，没有人看。配了 AICHECK_ALERT_WEBHOOK_URL（企业微信、钉钉或飞书的
+群机器人地址）就同时发到群里：新问题立刻发，同一批问题一天最多一次，恢复时发一条。
+
 ## 用法
 
     */10 * * * * docker exec aicheck-api python3 /app/scripts/health_watch.py
@@ -26,21 +30,36 @@ OCR 成功但切片空转、向量化配置丢失、报审被永久拦下——
 from __future__ import annotations
 
 import json
+import os
+import re
 import sys
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
+from urllib.parse import urlparse
 
 sys.path.insert(0, "/app")
 
 STATUS_PATH = "/tmp/health-status.txt"
 ALERT_PATH = "/tmp/health-alert.log"
+# 放宿主机挂载目录：容器重建后还记得发过什么，不会每次部署都重发一遍
+NOTIFY_STATE_PATH = "/app/output/ops/health-alert-state.json"
+NOTIFY_REPEAT_HOURS = 24
+# 只载巡检要看的集合。整库要 5.7 GB，和夜间探针撞在一起会触发内核 OOM（2026-12-22）
+HEALTH_STATE_KEYS = {
+    "knowledge_sources",
+    "knowledge_files",
+    "knowledge_tasks",
+    "model_call_attempts",
+    "ocr_jobs",
+}
 
 
 def check() -> tuple[list[str], list[str]]:
     from libs.contracts.responses import SERVER_TZ
     from libs.db.repository import load_state, repo
 
-    load_state()
+    load_state(set(HEALTH_STATE_KEYS))
     # 时间口径必须和库里一致：记录写的是 SERVER_TZ（Asia/Shanghai），
     # 容器跑的是 UTC。拿 UTC 去比会得到**负数**的「多久没动」，
     # 于是「长时间无进展」这条告警永远不触发——
@@ -160,6 +179,13 @@ def check() -> tuple[list[str], list[str]]:
     if len(alerts) == alerts_before:
         facts.append("模型可达")
 
+    ocr_jobs = [item for item in repo.state.get("ocr_jobs", []) if isinstance(item, dict)]
+    alerts_before = len(alerts)
+    alerts.extend(ocr_result_alerts(ocr_jobs, now))
+    alerts.extend(mineru_token_alerts(ocr_jobs, now))
+    if len(alerts) == alerts_before:
+        facts.append("文字识别正常")
+
     # 夜间探针（六角色写审计 + 一键分析可用性）必须**新鲜且全绿**。
     # 探针只在夜里跑，坏了没人看日志等于没跑；状态文件在宿主机挂载目录，
     # 跨部署持久，文件缺失本身就是异常（要么探针从没跑过，要么写不进去）。
@@ -175,6 +201,135 @@ def check() -> tuple[list[str], list[str]]:
             facts.append(f"{label}：新鲜且全绿")
 
     return alerts, facts
+
+
+def _job_time(job: dict, now: datetime) -> datetime | None:
+    try:
+        return datetime.strptime(str(job.get("updatedAt") or "")[:19], "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=now.tzinfo
+        )
+    except ValueError:
+        return None
+
+
+def ocr_result_alerts(jobs: list, now: datetime, *, days: int = 7, streak: int = 3) -> list[str]:
+    """最近几份资料的文字识别**连续**失败就报。
+
+    看连续、不看比例：个别坏文件失败是正常的，最近每一份都失败才是链路坏了。
+    资料少的时候一天只有一两份，按小时算比例永远凑不够数，所以往回看几天。
+    """
+    finished = []
+    for job in jobs:
+        at = _job_time(job, now)
+        if at is None or (now - at).total_seconds() > days * 86400:
+            continue
+        if str(job.get("status")) in {"success", "failed"}:
+            finished.append((at, job))
+    finished.sort(key=lambda item: item[0], reverse=True)
+    failed = 0
+    for _, job in finished:
+        if str(job.get("status")) != "failed":
+            break
+        failed += 1
+    if failed < streak:
+        return []
+    diagnostics = finished[0][1].get("diagnostics") or []
+    code = next((str(d.get("code")) for d in diagnostics if isinstance(d, dict) and d.get("code")), "未知")
+    return [f"文字识别（OCR）最近 {failed} 份全部失败（最新错误 {code}）——新上传的资料都识别不了"]
+
+
+def mineru_token_alerts(jobs: list, now: datetime, *, opener=None) -> list[str]:
+    """MinerU 令牌还能不能用。
+
+    令牌会过期（2026-10-28、2026-12-11 各一次），过期时每份资料都识别失败。现在会自动
+    改走千问，资料照样能识别，但按页收费、表格还原也不如 MinerU，所以仍要有人去换令牌。
+    最近 6 小时有 MinerU 真的识别成功过就不用探。查一个不存在的任务不收费、不上传任何东西。
+    """
+    for job in jobs:
+        at = _job_time(job, now)
+        if (
+            at is not None
+            and (now - at).total_seconds() <= 6 * 3600
+            and str(job.get("status")) == "success"
+            and job.get("provider") == "mineru"
+            and job.get("activeProvider") != "qwen"
+        ):
+            return []
+    try:
+        from libs.integrations.mineru_client import load_mineru_config
+
+        config = load_mineru_config(validate=False)
+    except Exception as exc:  # noqa: BLE001 -- 一项检查坏掉不能拖垮整批巡检
+        return [f"MinerU 配置读取失败：{exc.__class__.__name__}"]
+    if not config.api_key:
+        return ["MinerU 令牌没有配置——资料无法识别"]
+    request = urllib.request.Request(
+        f"{config.base_url}/api/v4/extract/task/aicheck-token-check",
+        headers={"Authorization": f"Bearer {config.api_key}"},
+    )
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=20):
+            return []
+    except urllib.error.HTTPError as exc:
+        if exc.code in {401, 403}:
+            return [f"MinerU 令牌已失效（HTTP {exc.code}）——要去 MinerU 控制台重新签发并更新到服务器，重试修不好"]
+        return []  # 其他状态说明服务有回应；真连不上由上面的识别结果来报
+    except Exception:  # noqa: BLE001 -- 一时连不上不算令牌失效，别误报
+        return []
+
+
+def alert_key(alert: str) -> str:
+    """去掉数字再比：「已 53 小时未跑」和「已 54 小时未跑」是同一件事。"""
+    return re.sub(r"\d+(?:\.\d+)?", "#", alert)
+
+
+def webhook_payload(url: str, text: str) -> dict:
+    """企业微信、钉钉同一种格式；飞书不同。"""
+    host = urlparse(url).hostname or ""
+    if host.endswith(("feishu.cn", "larksuite.com")):
+        return {"msg_type": "text", "content": {"text": text}}
+    return {"msgtype": "text", "text": {"content": text}}
+
+
+def notify(alerts: list[str], now: datetime, *, url: str, state_path: str, opener=None) -> str:
+    """有新问题、满一天还没好、或全部恢复时发一条到群里。返回做了什么，不返回地址（地址里有密钥）。"""
+    try:
+        with open(state_path, encoding="utf-8") as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        state = {}
+    previous = set(state.get("keys") or [])
+    current = {alert_key(item) for item in alerts}
+    try:
+        sent_at = datetime.fromisoformat(str(state.get("sentAt") or ""))
+        stale = (now - sent_at).total_seconds() >= NOTIFY_REPEAT_HOURS * 3600
+    except (TypeError, ValueError):
+        stale = True
+    if not current and not previous:
+        return "无需通知"
+    if current and not (current - previous) and not stale:
+        return "已通知过"
+    if current:
+        text = "AIcheck 生产告警\n" + "\n".join(f"• {item}" for item in alerts)
+    else:
+        text = "AIcheck 生产已恢复正常"
+    body = json.dumps(webhook_payload(url, text), ensure_ascii=False).encode()
+    request = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+    try:
+        with (opener or urllib.request.urlopen)(request, timeout=15) as response:
+            reply = json.loads(response.read().decode() or "{}")
+    except Exception as exc:  # noqa: BLE001 -- 发不出去只记一行，下一轮再试
+        return f"通知发送失败：{exc.__class__.__name__}"
+    code = reply.get("errcode", reply.get("code", 0)) if isinstance(reply, dict) else 0
+    if code not in (0, None):
+        return f"通知被群机器人拒绝：{code}"
+    # 发成功才记：没发出去就当没通知过，下一轮重发
+    try:
+        with open(state_path, "w", encoding="utf-8") as handle:
+            json.dump({"keys": sorted(current), "sentAt": now.isoformat()}, handle, ensure_ascii=False)
+    except OSError as exc:
+        return f"通知已发送，状态没记下来：{exc.__class__.__name__}"
+    return "通知已发送"
 
 
 def recent_model_success(attempts: list, now: datetime, hours: float = 6.0) -> bool:
@@ -264,6 +419,7 @@ def probe_status_alert(label: str, path: str, now: datetime) -> str | None:
 
 
 def main() -> int:
+    from libs.contracts.responses import SERVER_TZ
     from libs.contracts.responses import server_time as _server_time
 
     stamp = _server_time()
@@ -281,6 +437,9 @@ def main() -> int:
     if alerts:
         with open(ALERT_PATH, "a", encoding="utf-8") as handle:
             handle.write(report + "\n")
+    webhook = os.getenv("AICHECK_ALERT_WEBHOOK_URL", "").strip()
+    if webhook:
+        print(f"  {notify(alerts, datetime.now(SERVER_TZ), url=webhook, state_path=NOTIFY_STATE_PATH)}")
     return 1 if alerts else 0
 
 

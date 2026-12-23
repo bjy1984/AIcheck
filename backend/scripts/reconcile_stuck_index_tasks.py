@@ -46,7 +46,8 @@ def main() -> int:
         minutes = int(sys.argv[sys.argv.index("--minutes") + 1])
     cutoff = (datetime.now(UTC) - timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
 
-    load_state()
+    # 只读这几张表再派发任务，不落库；别载整库（5.7 GB，会触发 OOM）
+    load_state({"knowledge_sources", "knowledge_files", "ocr_jobs", "documents", "versions"})
     # 项目资料（施工方上传的审计材料）**不做切片/向量化**——它们是被审查的对象，
     # 不是检索语料（2026-08-29 架构调整）。它们身上残留的「待切片/待向量化」
     # 是那次调整之前留下的历史状态，不代表任何待办。

@@ -42,7 +42,10 @@ def _auto_review_chain_checks() -> list[tuple[str, bool, str]]:
     from libs.contracts.responses import SERVER_TZ
     from libs.db.repository import load_state, repo
 
-    load_state()
+    # 只载下面要看的集合（knowledge_vectors 在用到时另补拉）；整库要 5.7 GB，会触发 OOM
+    load_state(
+        {"auto_review_policies", "auto_review_outbox", "auto_review_candidates", "agent_executions"}
+    )
     now = datetime.now(SERVER_TZ)
     checks: list[tuple[str, bool, str]] = []
 

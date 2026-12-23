@@ -64,7 +64,9 @@ def token_for(role: str) -> str:
         if not _state_loaded:
             from libs.db.repository import load_state
 
-            load_state()
+            # 只为签令牌查这几个账号，别载整库：整库要 5.7 GB，写探针和安全探针
+            # 连着几晚被内核 OOM 杀掉（2026-12-22）；只载 users 约 0.46 GB。
+            load_state({"users"})
             _state_loaded = True
         user = user_record_by_username(USERS[role][0])
         if not user:
@@ -419,7 +421,13 @@ def main() -> int:
         reg = api(
             f"/api/registration-links/{link_data['token']}/apply",
             "admin",  # 匿名端点，带不带 token 都行；带上不影响
-            {"username": probe_username, "role": "contractor", "password": throwaway, "displayName": "写操作审计探针"},
+            {
+                "username": probe_username,
+                "role": "contractor",
+                "password": throwaway,
+                "displayName": "写操作审计探针",
+                "orgName": "写操作审计探针单位",  # 11-12 起必填；申请会被拒绝，不会真的建单位
+            },
         )
         reg_data = expect_ok("匿名提交注册申请", reg, "requestId")
         record(
