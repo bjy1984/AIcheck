@@ -49,9 +49,9 @@ def test_an_update_written_at_exactly_the_watermark_is_not_skipped(isolated_post
             '写入时刻正好等于水位线的那次修改被跳过了——增量查询必须用 >= 而不是 >'
         )
         # 基准必须一起更新，否则该进程之后写这条记录会被乐观锁拒绝且无法自愈。
-        # canonical_persistence_payload 返回的是规范化后的字符串，不是 dict。
+        # 基准只存内容指纹，和规范化后的全文比。
         baseline = repo._persistence_baseline.get(('todos', 'TODO-WM'))
-        assert baseline and '已完成' in str(baseline), baseline
+        assert baseline == repo.canonical_persistence_payload({"id": "TODO-WM", "status": "已完成"})
     finally:
         repo.close_sync_postgres()
         reset_request_tenant_id(token)

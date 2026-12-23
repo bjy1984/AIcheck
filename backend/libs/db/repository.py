@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ctypes
 import hashlib
 import json
 import logging
@@ -302,6 +303,57 @@ def sanitize_mineru_options(options: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+class PayloadDigest:
+    """一份规范化内容的指纹，能直接和内容字符串比「是不是同一份」。
+
+    落库基线只用来比「改没改过」，原来却把每条记录的全文又存了一份：生产 10.8 亿字符、
+    含中文按每字 2 字节算约 2.1 GB，占 API 内存的五分之一（2026-12-22 审计）。
+    """
+
+    __slots__ = ("digest",)
+
+    def __init__(self, payload: str) -> None:
+        self.digest = hashlib.blake2b(payload.encode("utf-8", "surrogatepass"), digest_size=16).digest()
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, str):
+            other = PayloadDigest(other)
+        return isinstance(other, PayloadDigest) and self.digest == other.digest
+
+    def __hash__(self) -> int:
+        return hash(self.digest)
+
+    def __repr__(self) -> str:
+        return f"PayloadDigest({self.digest.hex()})"
+
+
+class PayloadBaseline(dict):
+    """键 → 内容指纹。写进来的是全文，存下来的只有指纹。"""
+
+    def __init__(self, items: Any = ()) -> None:
+        super().__init__()
+        self.update(items)
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(key, value if isinstance(value, PayloadDigest) else PayloadDigest(value))
+
+    def update(self, items: Any = ()) -> None:  # type: ignore[override]
+        for key, value in items.items() if hasattr(items, "items") else items:
+            self[key] = value
+
+
+def release_free_memory() -> None:
+    """把整库加载时用过、已经释放的内存还给系统（glibc 默认自己留着）。
+
+    整表读回来的原始文本有一两 GB，用完就释放，但 glibc 不主动归还，进程看起来一直占着。
+    非 Linux 没有这个函数，跳过即可。
+    """
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        return
+
+
 class InMemoryRepository:
     def __init__(self, *, seed: bool = True) -> None:
         """seed=False 用于「造完立刻整体替换 state」的游离视图。
@@ -315,9 +367,9 @@ class InMemoryRepository:
         集合逐个清空，照样付全额播种成本。这里直接给空骨架，由调用方立即替换。
         """
         self._tenant_states: dict[str, dict[str, Any]] = {}
-        self._tenant_persistence_baselines: dict[str, dict[tuple[str, str], str]] = {}
-        self._tenant_singleton_baselines: dict[str, dict[str, str]] = {}
-        self._tenant_idempotency_baselines: dict[str, dict[str, str]] = {}
+        self._tenant_persistence_baselines: dict[str, PayloadBaseline] = {}
+        self._tenant_singleton_baselines: dict[str, PayloadBaseline] = {}
+        self._tenant_idempotency_baselines: dict[str, PayloadBaseline] = {}
         self._tenant_pgvector_baseline_ids: dict[str, set[str]] = {}
         self._loaded_tenants: set[str] = set()
         self.state = runtime_initial_state() if seed else {key: [] for key in STATE_COLLECTIONS}
@@ -417,27 +469,27 @@ class InMemoryRepository:
 
     @property
     def _persistence_baseline(self) -> dict[tuple[str, str], str]:
-        return self._tenant_persistence_baselines.setdefault(configured_tenant_id(), {})
+        return self._tenant_persistence_baselines.setdefault(configured_tenant_id(), PayloadBaseline())
 
     @_persistence_baseline.setter
     def _persistence_baseline(self, value: dict[tuple[str, str], str]) -> None:
-        self._tenant_persistence_baselines[configured_tenant_id()] = value
+        self._tenant_persistence_baselines[configured_tenant_id()] = PayloadBaseline(value)
 
     @property
     def _singleton_baseline(self) -> dict[str, str]:
-        return self._tenant_singleton_baselines.setdefault(configured_tenant_id(), {})
+        return self._tenant_singleton_baselines.setdefault(configured_tenant_id(), PayloadBaseline())
 
     @_singleton_baseline.setter
     def _singleton_baseline(self, value: dict[str, str]) -> None:
-        self._tenant_singleton_baselines[configured_tenant_id()] = value
+        self._tenant_singleton_baselines[configured_tenant_id()] = PayloadBaseline(value)
 
     @property
     def _idempotency_baseline(self) -> dict[str, str]:
-        return self._tenant_idempotency_baselines.setdefault(configured_tenant_id(), {})
+        return self._tenant_idempotency_baselines.setdefault(configured_tenant_id(), PayloadBaseline())
 
     @_idempotency_baseline.setter
     def _idempotency_baseline(self, value: dict[str, str]) -> None:
-        self._tenant_idempotency_baselines[configured_tenant_id()] = value
+        self._tenant_idempotency_baselines[configured_tenant_id()] = PayloadBaseline(value)
 
     @property
     def _pgvector_baseline_ids(self) -> set[str]:
@@ -4159,7 +4211,7 @@ class InMemoryRepository:
         return serialized
 
     def capture_persistence_baseline(self) -> None:
-        baseline: dict[tuple[str, str], str] = {}
+        baseline = PayloadBaseline()
         for state_key, collection_name in STATE_COLLECTIONS.items():
             for index, doc in enumerate(self.state.get(state_key, [])):
                 if not isinstance(doc, dict):
@@ -4458,10 +4510,10 @@ class InMemoryRepository:
                 (effective_tenant_id,),
             ).fetchall()
             loaded["idempotency"] = {scope: json.loads(payload) for scope, payload in idempotency_rows}
-        loaded_baseline = {
-            (str(collection_name), str(object_id)): self.canonical_persistence_payload(json.loads(payload))
+        loaded_baseline = PayloadBaseline(
+            ((str(collection_name), str(object_id)), self.canonical_persistence_payload(json.loads(payload)))
             for collection_name, object_id, payload in rows
-        }
+        )
         self.mark_tenant_loaded()
         if selected_state_keys is not None:
             selected_collections_set = {
@@ -5324,10 +5376,10 @@ class InMemoryRepository:
                 (configured_tenant_id(),),
             ).fetchall()
             loaded["idempotency"] = {scope: json.loads(json.dumps(payload)) for scope, payload in idempotency_rows}
-            loaded_baseline = {
-                (str(collection_name), str(object_id)): self.canonical_persistence_payload(payload)
+            loaded_baseline = PayloadBaseline(
+                ((str(collection_name), str(object_id)), self.canonical_persistence_payload(payload))
                 for collection_name, object_id, payload, _updated_at in rows
-            }
+            )
             self.mark_tenant_loaded()
             if selected_state_keys is not None:
                 selected_collections_set = {
@@ -5781,11 +5833,9 @@ class InMemoryRepository:
             ]
             self.state[state_key] = [*incoming, *retained]
         self._persistence_baseline.update(
-            {
-                (str(collection_name), str(object_id)): self.canonical_persistence_payload(payload)
-                for collection_name, object_id, payload in rows
-                if not self.object_is_pinned(str(collection_name), str(object_id))
-            }
+            ((str(collection_name), str(object_id)), self.canonical_persistence_payload(payload))
+            for collection_name, object_id, payload in rows
+            if not self.object_is_pinned(str(collection_name), str(object_id))
         )
         self.apply_tenant_scope()
 
@@ -5948,10 +5998,10 @@ class InMemoryRepository:
                 loaded[name] = json.loads(json.dumps(payload))
             loaded["idempotency"] = {}
             self.state = loaded
-            self._persistence_baseline = {
-                (str(collection_name), str(object_id)): self.canonical_persistence_payload(payload)
+            self._persistence_baseline = PayloadBaseline(
+                ((str(collection_name), str(object_id)), self.canonical_persistence_payload(payload))
                 for collection_name, object_id, payload in rows
-            }
+            )
             self._singleton_baseline = {
                 str(name): self.canonical_persistence_payload(payload)
                 for name, payload in self.sync_postgres.execute(
@@ -6926,6 +6976,8 @@ def load_state(selected_state_keys: set[str] | None = None, tenant_id: str | Non
     """加载持久化状态；不传 tenant_id 时按 configured_tenant_id() 回落（N-5）。"""
     if postgres_persistence_configured():
         repo.load_from_sync_postgres(selected_state_keys, tenant_id=tenant_id)
+        if selected_state_keys is None:
+            release_free_memory()
         return
     repo.load_from_sqlite(selected_state_keys, tenant_id=tenant_id)
 

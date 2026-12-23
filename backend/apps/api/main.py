@@ -81,6 +81,7 @@ from libs.db.repository import (
     flush_state,
     load_state,
     postgres_persistence_configured,
+    release_free_memory,
     repo,
 )
 from libs.integrations.storage import ObjectStorageUnavailable, object_storage
@@ -179,9 +180,13 @@ async def runtime_database_scope_refresh_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # 整库在这里已经读好。原来紧接着又 load_state() 读一遍：启动多等约 40 秒，
+    # 而且第二份进来时第一份还占着，多出来的几 GB 之后一直不还（2026-12-22 审计）。
     await init_postgres_if_configured(app)
-    load_state()
+    if getattr(getattr(app, "state", None), "postgres_error", None):
+        load_state()  # 数据库刚才没连上、退回了本地文件：再试一次
     bootstrap_local_roles_if_configured()
+    release_free_memory()
     validate_security_runtime()
     if not authentication_enforced():
         # 关闭认证会连带使项目隔离、节点范围、角色校验全部失效（authorized_node_scope
@@ -1074,6 +1079,8 @@ def inferred_admin_read_error(request: Request) -> JSONResponse | None:
     admin_prefixes = (
         "/admin",
         "/knowledge/overview",
+        # 知识网络把全院项目、资料节点串成一张图，只有管理端页面在用
+        "/knowledge/network",
         "/knowledge/sources",
         "/knowledge/config",
         "/knowledge/audit-logs",
