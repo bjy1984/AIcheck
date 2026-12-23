@@ -52,6 +52,18 @@ def test_apply_model_capabilities_clamps_and_injects_thinking_flag() -> None:
     assert changes == {}
 
 
+def test_qwen4_max_reserves_room_for_thinking_inside_max_tokens() -> None:
+    """qwen4-max 的 max_tokens 把思考也算进去：不预留，思考长一点正文就被截断。"""
+    adjust = lambda **kwargs: apply_model_capabilities("qwen4-max", kwargs)[0]
+    assert adjust(max_tokens=8000)["max_tokens"] == 24000
+    assert adjust(max_tokens=600, reasoning_effort="low")["max_tokens"] == 16600
+    assert adjust(max_tokens=1024, enable_thinking=False)["max_tokens"] == 1024, "关了思考就不用预留"
+    assert adjust(max_tokens=1)["max_tokens"] == 1, "探活不放大"
+    assert adjust(max_tokens=130000)["max_tokens"] == 131072
+    assert "thinking_budget" not in adjust(max_tokens=8000, reasoning_effort="low"), "两个一起给会 400"
+    assert apply_model_capabilities("qwen3.7-plus", {"max_tokens": 8000})[1] == {}, "旧模型的思考不占 max_tokens"
+
+
 def test_official_chat_clamps_request_and_records_change(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("QWEN_API_KEY", "sk-qwen-test")
     seen: dict = {}
@@ -87,7 +99,7 @@ def test_model_cost_uses_per_model_pricing_when_known(monkeypatch) -> None:
 
     priced = model_cost_cny(usage, model="qwen-flash")
     assert priced["priceSource"] == "table"
-    assert priced["priceVersion"] == "per-model-pricing-2026-09"
+    assert priced["priceVersion"] == "per-model-pricing-2026-12"
     assert priced["model"] == "qwen-flash"
     assert priced["total"] == round(0.15 + 1.5, 6)
 
@@ -129,7 +141,7 @@ def test_cost_record_says_why_a_model_has_no_price():
     usage = {"prompt_tokens": 10000, "completion_tokens": 1000}
     priced = model_cost_cny(usage, model="qwen3.8-max")
     assert priced["priceSource"] == "table" and priced["unpricedReason"] is None
-    assert priced["total"] == 0.084
+    assert priced["total"] == 0.156  # 官方现价 12／36（2026-12-23 核对；此前按 6／24 记，少算一半）
 
     fallback = model_cost_cny(usage, model="deepseek-v4-pro")
     assert fallback["priceSource"] == "default"

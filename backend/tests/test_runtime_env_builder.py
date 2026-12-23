@@ -44,11 +44,12 @@ def test_模型配置进得了生成结果(tmp_path: pathlib.Path):
     assert env["AICHECK_QWEN_CALL_MODE"] == "official_api"
     # 2026-09-03 起全部文本角色统一走通义（DashScope 兼容模式）
     assert env["AICHECK_LLM_API_BASE"] == "https://dashscope.aliyuncs.com/compatible-mode/v1"
-    assert env["AICHECK_LLM_MODEL_REVIEW"] == "qwen3.7-plus"
-    assert env["AICHECK_LLM_MODEL_DEFAULT"] == "qwen3.7-plus"
-    assert env["AICHECK_LLM_MODEL_COMPARE_FAST"] == "qwen3.6-flash"
-    assert env["AICHECK_LLM_MODEL_PROJECT_REVIEW"] == "qwen3.8-max"
-    assert env["AICHECK_LLM_MODEL_DOCUMENT_CLASSIFIER"] == "qwen3.8-max"
+    assert env["AICHECK_LLM_MODEL_REVIEW"] == "qwen4-max"
+    assert env["AICHECK_LLM_MODEL_DEFAULT"] == "qwen4-max"
+    assert env["AICHECK_LLM_MODEL_COMPARE_FAST"] == "qwen3.8-flash"
+    assert env["AICHECK_LLM_MODEL_PROJECT_REVIEW"] == "qwen4-max"
+    assert env["AICHECK_LLM_MODEL_DOCUMENT_CLASSIFIER"] == "qwen4-max"
+    assert env["AICHECK_LLM_MODEL_REVIEW_ESCALATION"] != env["AICHECK_LLM_MODEL_REVIEW"], "升级模型要和主模型不同，否则等于原样重试"
     # 角色清单必须和 libs/qwen_runtime.MODEL_ROLE_ENV 对齐（漏配角色曾让 run 卡死）
     for name in ("deepseek",):
         assert not any(name in str(v).lower() for k, v in env.items() if k.startswith("AICHECK_LLM_MODEL_"))
@@ -101,10 +102,10 @@ def test_文本视觉向量化都走按量端点(tmp_path: pathlib.Path):
     assert env["AICHECK_LLM_VISION_API_KEY"] == "sk-ws-payg"
     assert env["AICHECK_EMBEDDING_API_BASE"] == DASHSCOPE
     assert env["AICHECK_EMBEDDING_API_KEY"] == "sk-ws-payg"
-    # qwen-vl-max 已在按量端点下架（404），不能再配回去
-    assert env["AICHECK_LLM_MODEL_VISION"] == "qwen3-vl-plus"
-    assert env["AICHECK_LLM_MODEL_REVIEW"] == "qwen3.7-plus"
-    assert env["AICHECK_LLM_MODEL_PROJECT_REVIEW"] == "qwen3.8-max"
+    # qwen-vl-max 已下架（404）；qwen3-vl-plus 2027-03-01 下线，都不能再配回去
+    assert env["AICHECK_LLM_MODEL_VISION"] == "qwen4-max"
+    assert env["AICHECK_LLM_MODEL_REVIEW"] == "qwen4-max"
+    assert env["AICHECK_LLM_MODEL_PROJECT_REVIEW"] == "qwen4-max"
 
 
 def test_凭证里残留的TokenPlan密钥被忽略_既不接管也不进容器(tmp_path: pathlib.Path):
@@ -136,7 +137,7 @@ def test_凭证里显式的embedding密钥优先(tmp_path: pathlib.Path):
 def test_只配视觉密钥时其余照旧(tmp_path: pathlib.Path):
     env = _build(tmp_path, {"AICHECK_POSTGRES_PASSWORD": "pw", "AICHECK_LLM_VISION_API_KEY": "sk-dashscope"})
     assert env["AICHECK_LLM_API_BASE"] == DASHSCOPE
-    assert env["AICHECK_LLM_MODEL_VISION"] == "qwen3-vl-plus"
+    assert env["AICHECK_LLM_MODEL_VISION"] == "qwen4-max"
     assert "AICHECK_LLM_VISION_API_BASE" not in env
 
 

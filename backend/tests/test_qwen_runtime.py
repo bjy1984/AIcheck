@@ -68,7 +68,7 @@ def test_qwen_runtime_config_defaults_to_server_and_redacts_key(tmp_path, monkey
     assert "sk-secret-qwen" not in json.dumps(public)
 
 
-def test_repository_runtime_maps_audit_and_vision_to_qwen37_plus() -> None:
+def test_repository_runtime_maps_audit_and_vision_to_the_latest_model() -> None:
     config = qwen_runtime_config(
         CONFIG_PATH,
         env={
@@ -78,10 +78,9 @@ def test_repository_runtime_maps_audit_and_vision_to_qwen37_plus() -> None:
         },
     )
 
-    assert config["models"]["review"] == "qwen3.7-plus"
-    assert config["models"]["default"] == "qwen3.7-plus"
-    assert config["models"]["visionReview"] == "qwen3.7-plus"
-    assert config["models"]["documentClassifier"] == "qwen3.8-max"
+    for role in ("review", "projectReview", "default", "visionReview", "documentClassifier"):
+        assert config["models"][role] == "qwen4-max", role
+    assert config["models"]["compareFast"] == "qwen3.8-flash"
 
 
 def test_qwen_runtime_server_mode_uses_existing_aliases(tmp_path) -> None:

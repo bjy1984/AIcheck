@@ -11,7 +11,7 @@ model_list:
       api_base: https://api.deepseek.com
   - model_name: project-review-large
     litellm_params:
-      model: openai/qwen3.7-plus
+      model: openai/qwen4-max
       api_key: os.environ/QWEN_API_KEY
       api_base: os.environ/QWEN_API_BASE
   - model_name: compare-fast
@@ -31,7 +31,7 @@ model_list:
       api_base: os.environ/QWEN_API_BASE
   - model_name: document-classifier
     litellm_params:
-      model: openai/qwen3.8-max
+      model: openai/qwen4-max
       api_key: os.environ/QWEN_API_KEY
       api_base: os.environ/QWEN_API_BASE
   - model_name: embedding-default

@@ -37,6 +37,7 @@ from libs.qwen_runtime import (
     QwenRuntimeClient,
     build_qwen_runtime_client,  # noqa: F401 -- public re-export and monkeypatch compatibility
     qwen_runtime_public_config,
+    resolved_model_label,
 )
 from libs.raw_vault import raw_context_from_record
 from libs.reasoning_budget import (
@@ -2322,7 +2323,9 @@ def _generate_finding_drafts_once(
         {
             "input_tokens": estimated_input_tokens,
             "output_tokens": budget_policy["maxOutputTokens"],
-        }
+        },
+        # 按实际要用的模型计价。以前用全局单价（2／8），换贵的模型后这道上限会少算好几倍
+        model=str(context.get("modelOverride") or "") or resolved_model_label(str(review_run.get("modelAlias") or "review-chat")),
     )["total"]
     if estimated_cost > budget_policy["maxCostCny"]:
         raise IntegrationServiceError("QwenRuntime", "review.chat", reason="REVIEW_COST_BUDGET_EXCEEDED")

@@ -16,11 +16,26 @@ import os
 from typing import Any
 
 PRICING_ENV = "AICHECK_MODEL_PRICING_JSON"
-PRICE_VERSION_TABLE = "per-model-pricing-2026-09"
+PRICE_VERSION_TABLE = "per-model-pricing-2026-12"
 
 # maxOutputTokens: 供应商接受的最大 max_tokens；contextTokens: 上下文窗口（真实 token）；
 # needsThinkingOff: 非流式请求必须显式 enable_thinking=false；supportsTools: 支持 function calling。
+# thinkingSharesOutput: max_tokens 把思考也算进去（qwen4-max 起，百炼 2026-11-02 公告；更早的模型不算）。
 MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
+    # 2026-12-23 生产账号实测：JSON、工具多轮、看图、关思考都能用；reasoning_effort 与 thinking_budget 不能同时给（400）。
+    "qwen4-max": {
+        "maxOutputTokens": 131072,
+        "contextTokens": 1000000,
+        "needsThinkingOff": False,
+        "supportsTools": True,
+        "thinkingSharesOutput": True,
+    },
+    "qwen3.8-flash": {
+        "maxOutputTokens": 131072,
+        "contextTokens": 1000000,
+        "needsThinkingOff": False,
+        "supportsTools": True,
+    },
     "qwen3.8-max": {
         "maxOutputTokens": 65536,
         "contextTokens": 262144,
@@ -103,9 +118,16 @@ MODEL_CAPABILITIES: dict[str, dict[str, Any]] = {
     },
 }
 
-# 元 / 百万 token；来源：阿里云百炼与 DeepSeek 2026-09 公开价，未核实的模型不写，回退全局单价。
+# 调用方给的 max_tokens 是「正文要多长」。模型把思考也算进去时另外加这一份，免得思考把正文挤掉；
+# 只是上限，不用就不花钱。生产审查单次思考最多 6,691（2026-10 至 12 月 693 次）。
+THINKING_RESERVE_TOKENS = 16000
+
+# 元 / 百万 token；来源：阿里云百炼与 DeepSeek 公开价，未核实的模型不写，回退全局单价。
+# 2026-12-23 核对官方价目页（华北2）：qwen4-max、qwen3.8-max（此前记的 6／24 已过时）、qwen3.7-plus、qwen3.8-flash。
 DEFAULT_MODEL_PRICING_CNY: dict[str, dict[str, float]] = {
-    "qwen3.8-max": {"input": 6.0, "output": 24.0},
+    "qwen4-max": {"input": 10.0, "output": 30.0},
+    "qwen3.8-max": {"input": 12.0, "output": 36.0},
+    "qwen3.8-flash": {"input": 0.8, "output": 2.7},
     "qwen3.7-plus": {"input": 2.0, "output": 8.0},
     "qwen3.6-flash": {"input": 0.3, "output": 3.0},
     "qwen-plus": {"input": 0.8, "output": 2.0},
@@ -160,9 +182,15 @@ def apply_model_capabilities(
         return adjusted, changes
     limit = int(caps.get("maxOutputTokens") or 0)
     requested = adjusted.get("max_tokens")
-    if limit and isinstance(requested, int | float) and int(requested) > limit:
-        adjusted["max_tokens"] = limit
-        changes["maxTokens"] = {"requested": int(requested), "applied": limit}
+    if isinstance(requested, int | float):
+        wanted = int(requested)
+        # 探活只要 1 个 token，不加预留
+        if caps.get("thinkingSharesOutput") and adjusted.get("enable_thinking") is not False and wanted > 16:
+            wanted += THINKING_RESERVE_TOKENS
+        wanted = min(wanted, limit) if limit else wanted
+        if wanted != int(requested):
+            adjusted["max_tokens"] = wanted
+            changes["maxTokens"] = {"requested": int(requested), "applied": wanted}
     if caps.get("needsThinkingOff") and not streaming and "enable_thinking" not in adjusted:
         adjusted["enable_thinking"] = False
         changes["enableThinking"] = {

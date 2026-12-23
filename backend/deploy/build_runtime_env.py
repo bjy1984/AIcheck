@@ -85,7 +85,8 @@ runtime = {
     #   findings，校验器整体降级成「证据不足」（PARUN-4B22A0B9B5D34554：24 条 23 条无效）；
     # - 09-03 DeepSeek 欠费 HTTP 402，全部复核失败。
     # 主密钥由下方 update 之后从视觉那把 DashScope 凭证带入（同账号同 key）。
-    # 模型名以 DashScope 实际可调为准（09-02/09-03 实测 qwen3.7-plus / qwen3.8-max 均 200）。
+    # 模型名以 DashScope 实际可调为准。2026-12-23 按要求升到最新的 qwen4-max（11-16 发布，10／30 元每百万，
+    # 比 qwen3.8-max 的 12／36 便宜；还没有 qwen4-plus），生产账号实测 JSON、工具、看图都通。
     # 工位模式：新建审查运行时冻结文件范围 / 生效规则 / 工位快照（execution.py
     # create_review_run_from_ai_run → initialize_run_workstation）。此前只是开发开关，
     # 生产从没开过，于是 329 次真实运行**没有一次**带 documentScopeSnapshot，
@@ -101,8 +102,9 @@ runtime = {
     "AICHECK_STANDARD_ONLINE_LOOKUP": "true",
     "AICHECK_QWEN_CALL_MODE": "official_api",
     "AICHECK_LLM_API_BASE": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    "AICHECK_LLM_MODEL_REVIEW": "qwen3.7-plus",
+    "AICHECK_LLM_MODEL_REVIEW": "qwen4-max",
     # P8 H4：分片信封修复失败后的升级模型（只对"模型没按契约输出"的分片重跑一次）。
+    # 主模型已是最新的，这里刻意留另一代：同一个模型连错两次，换一个才有意义。
     "AICHECK_LLM_MODEL_REVIEW_ESCALATION": "qwen3.8-max",
     # P8 H5：审查提示词模式，checklist=清单填表（灰度用，基准对照后再切）；默认自由模式。
     "AICHECK_REVIEW_PROMPT_MODE": "freeform",
@@ -110,21 +112,21 @@ runtime = {
     # stage2=再把节点 26 焊材证明、节点 29/24 施焊记录改必传。翻到 stage1 的前置是 2.4 重键迁移
     # （2026-09-07 已完成）与新类型的审查点（同日补进 config/material_review_points.json）。
     "AICHECK_WELDING_MATERIAL_TYPES_V2": "stage1",
-    "AICHECK_LLM_MODEL_DEFAULT": "qwen3.7-plus",
-    "AICHECK_LLM_MODEL_COMPARE_FAST": "qwen3.6-flash",
-    # 一键分析（full-project-analysis）用 qwen3.8-max（2026-09-02 按要求升到 3.8 max）。
-    "AICHECK_LLM_MODEL_PROJECT_REVIEW": "qwen3.8-max",
-    # 资料分类：qwen_runtime.yaml 的默认值也是 qwen3.8-max，这里显式写出，
+    "AICHECK_LLM_MODEL_DEFAULT": "qwen4-max",
+    "AICHECK_LLM_MODEL_COMPARE_FAST": "qwen3.8-flash",
+    "AICHECK_LLM_MODEL_PROJECT_REVIEW": "qwen4-max",
+    # 资料分类：qwen_runtime.yaml 的默认值也是 qwen4-max，这里显式写出，
     # 新增 LLM 角色时这份清单必须同步补齐（漏配角色曾让 run 卡死，2026-08-28）。
-    "AICHECK_LLM_MODEL_DOCUMENT_CLASSIFIER": "qwen3.8-max",
+    "AICHECK_LLM_MODEL_DOCUMENT_CLASSIFIER": "qwen4-max",
     # 视觉单独走一家：DeepSeek 的 chat.completions 不接受图片，发 image_url
     # 直接 400（unknown variant `image_url`）。此前这一项也写着 deepseek-v4-pro，
     # 等于声明了一个不存在的能力——印章读字上线第一次实跑就栽在这里。
     # 地址与密钥在凭证文件里（AICHECK_LLM_VISION_API_BASE / _API_KEY），
     # 两个都配齐才生效，只配一半会退回主供应商。
     # 2026-10-27：按量端点的 qwen-vl-max 已下架（404 model_not_found，/models 里也没有），
-    # 改 qwen3-vl-plus；同日在生产视觉端点实测能读图（生成的测试图原样读对）。
-    "AICHECK_LLM_MODEL_VISION": "qwen3-vl-plus",
+    # 改 qwen3-vl-plus；官方又公告它 2027-03-01 下线（12-30 停止新购），2026-12-23 改 qwen4-max，
+    # 同日在生产视觉端点实测能读图（生成的测试图原样读对）。
+    "AICHECK_LLM_MODEL_VISION": "qwen4-max",
     # OCR 分工：正文/表格走 MinerU 云端 API，印章由视觉模型读字。
     #
     # 密钥 AICHECK_MINERU_API_KEY 在凭证文件里，由下面的 update 带进来。

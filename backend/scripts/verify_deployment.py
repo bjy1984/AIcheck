@@ -1729,7 +1729,7 @@ class DeploymentVerifier:
         base_url = str(os.getenv(str(official.get("baseUrlEnv") or "QWEN_API_BASE")) or official.get("defaultBaseUrl") or "").rstrip("/")
         api_key_env = str(official.get("apiKeyEnv") or "QWEN_API_KEY")
         api_key = os.getenv(api_key_env)
-        model = str(((official.get("models") or {}).get("default")) or "qwen3.7-plus")
+        model = str(((official.get("models") or {}).get("default")) or "qwen4-max")
         if not base_url:
             self.add("qwen.official-probe", "fail", "Qwen official API base URL is not configured.")
             return

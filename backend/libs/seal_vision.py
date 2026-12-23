@@ -126,6 +126,7 @@ def read_seal_texts(
                 ],
                 model=model_role,
                 timeout=60,
+                enable_thinking=False,  # 只是照着读字；qwen4-max 默认会先思考，又慢又贵
             )
             parsed = parse_seal_response(client.first_message_text(response))
         except Exception:

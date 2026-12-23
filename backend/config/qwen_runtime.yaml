@@ -19,12 +19,12 @@ providers:
     apiKeyEnv: QWEN_API_KEY
     defaultBaseUrl: https://dashscope.aliyuncs.com/compatible-mode/v1
     models:
-      review: qwen3.7-plus
-      projectReview: qwen3.7-plus
-      default: qwen3.7-plus
-      compareFast: qwen3.6-flash
-      visionReview: qwen3.7-plus
-      documentClassifier: qwen3.8-max
+      review: qwen4-max
+      projectReview: qwen4-max
+      default: qwen4-max
+      compareFast: qwen3.8-flash
+      visionReview: qwen4-max
+      documentClassifier: qwen4-max
       coder: qwen3-coder-plus
       embeddingOptional: text-embedding-v4
 

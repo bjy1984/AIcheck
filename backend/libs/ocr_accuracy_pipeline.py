@@ -785,6 +785,8 @@ def validated_ocr_fields(
     structured_output: dict[str, Any],
     profile: dict[str, Any],
     all_candidates: dict[str, dict[str, Any]],
+    *,
+    source_engine: str = "qwen-vision-review",
 ) -> list[dict[str, Any]]:
     structured = profile.get("structuredExtraction") if isinstance(profile.get("structuredExtraction"), dict) else {}
     field_definitions = structured.get("fieldDefinitions") if isinstance(structured.get("fieldDefinitions"), dict) else {}
@@ -809,7 +811,7 @@ def validated_ocr_fields(
                 "bbox": item.get("evidenceBbox") or candidates[0].get("bbox"),
                 "confidence": round(min(0.95, max(confidences or [0.8])), 4),
                 "sourceMethod": "qwen_grounded_candidate",
-                "sourceEngine": "qwen3.7-plus",
+                "sourceEngine": source_engine,
                 "sourceCandidateIds": candidate_ids,
                 "reviewStatus": "待确认",
                 "formalEvidenceEligible": True,

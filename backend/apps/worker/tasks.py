@@ -99,6 +99,7 @@ from libs.mineru_ocr import (
     normalize_mineru_zip,
     validated_zip_members,
 )
+from libs.model_capabilities import PRICE_VERSION_TABLE
 from libs.model_usage import model_cost_cny, normalize_model_usage
 from libs.ocr.page_progress import final_page_progress
 from libs.ocr.profiles import profile_for
@@ -3854,7 +3855,7 @@ def qwen_structured_pipeline_call(
         "updatedAt": now,
         "usage": {},
         "estimatedCostCny": 0.0,
-        "priceVersion": "dashscope-cn-beijing-qwen3.7-plus-2026-07",
+        "priceVersion": PRICE_VERSION_TABLE,
     }
     repo.state.setdefault("model_call_attempts", []).insert(0, attempt)
     run.setdefault("modelCallAttemptIds", []).append(attempt["id"])
@@ -4153,7 +4154,9 @@ def ocr_pipeline_qwen_extract(self, run_id: str) -> dict[str, Any]:
                 }
             )
             structured_output = merge_batch_outputs(batch_outputs)
-        grounded_fields = validated_ocr_fields(structured_output, profile, all_candidates)
+        grounded_fields = validated_ocr_fields(
+            structured_output, profile, all_candidates, source_engine=str(qwen_model or "qwen-vision-review")
+        )
         validation_summary = {
             "batchCount": len(batch_validations),
             "batches": batch_validations,
@@ -4203,7 +4206,7 @@ def ocr_pipeline_qwen_extract(self, run_id: str) -> dict[str, Any]:
             run,
             "qwen_extract",
             "success",
-            engine_status={"qwen3.7-plus": {"status": "success", "batchCount": len(batch_validations)}},
+            engine_status={str(qwen_model or "qwen-vision-review"): {"status": "success", "batchCount": len(batch_validations)}},
             artifact_url=artifact_url,
             artifact_hash=artifact_hash,
         )
