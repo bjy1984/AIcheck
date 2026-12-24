@@ -331,6 +331,10 @@ from libs.review_orchestrator.llm_tool_schemas import (
     build_review_conversation_agent_tools,
     is_external_registry_tool,
 )
+from libs.review_orchestrator.overview_projection import (
+    ai_run_overview_view,
+    review_run_overview_view,
+)
 from libs.review_orchestrator.runtime_tools import dispatch_runtime_tool, runtime_tool_catalog
 from libs.review_reasoning_transcript import append_reasoning_turn, reasoning_block
 from libs.review_selection import returnable_submission, validate_evidence_selection
@@ -6114,16 +6118,13 @@ def build_inspection_audit_workspace(
         return None
     if submitted_binding_ids is None:
         submitted_binding_ids = submitted_binding_ids_for(project_id, scope, document_repo)
-    project_bindings = [
-        binding
-        for binding in (project_cache["bindings"] if project_cache else repo.bindings_for_project(project_id))
-        if record_visible_for_scope(binding, scope, project_id=project_id)
-        and str(binding.get("id") or "") in submitted_binding_ids
-    ]
+    # 先挑本节点的再查权限：查一次要扫全院的挂载，反过来等于每个节点都把全项目查一遍
     bindings = [
         repo.clone(binding)
-        for binding in project_bindings
+        for binding in (project_cache["bindings"] if project_cache else repo.bindings_for_project(project_id))
         if int(binding.get("nodeId") or 0) == int(node_id)
+        and str(binding.get("id") or "") in submitted_binding_ids
+        and record_visible_for_scope(binding, scope, project_id=project_id)
     ]
     binding_document_ids = {str(binding.get("documentId")) for binding in bindings if binding.get("documentId")}
     documents = [
@@ -6185,15 +6186,15 @@ def build_inspection_audit_workspace(
         for item in repo.state.get("submission_drafts", [])
         if item.get("projectId") == project_id and node_id in {int(v) for v in item.get("nodeIds") or []}
     ]
-    ai_runs = [
-        safe_ai_run_view(item)
+    node_ai_runs = [
+        item
         for item in repo.state.get("ai_runs", [])
         if item.get("projectId") == project_id
         and int(item.get("nodeId") or 0) == node_id
         and tenant_id_for_record(item) == tenant_id_for_record(project)
     ]
-    review_runs = [
-        review_run_view(item)
+    node_review_runs = [
+        item
         for item in repo.state.get("review_runs", [])
         if item.get("projectId") == project_id
         and int(item.get("nodeId") or 0) == node_id
@@ -6236,16 +6237,22 @@ def build_inspection_audit_workspace(
         and record_visible_for_scope(item, scope, project_id=project_id)
     ]
     latest_submission = _inspection_latest_record(submissions)
-    latest_ai_run = _inspection_latest_record(ai_runs)
+    latest_ai_run = _inspection_latest_record(node_ai_runs)
     linked_review_run_id = str((latest_ai_run or {}).get("reviewRunId") or "")
     latest_review_run = next(
         (
             item
-            for item in review_runs
+            for item in node_review_runs
             if str(item.get("reviewRunId") or item.get("id") or "") == linked_review_run_id
         ),
         None,
-    ) or _inspection_latest_record(review_runs)
+    ) or _inspection_latest_record(node_review_runs)
+    # 总览只看每个节点最新一次审查的状态与结论，历史审查不展开：ECD202 有 345 次，
+    # 逐次完整复制占总览 5–7 秒里的大半（2026-12-23 审计第 4 批 P1-3）
+    ai_runs = [safe_ai_run_view(item) for item in node_ai_runs] if include_content else []
+    review_runs = [review_run_view(item) for item in node_review_runs] if include_content else []
+    latest_ai_run = ai_run_overview_view(latest_ai_run, safe_ai_run_view) if latest_ai_run else None
+    latest_review_run = review_run_overview_view(latest_review_run, repo.state) if latest_review_run else None
     latest_opinion = _inspection_latest_record(review_opinions)
     latest_report = _inspection_latest_record(reports)
     latest_archive = _inspection_latest_record(archive_items)
@@ -6503,7 +6510,7 @@ def build_inspection_audit_workspace(
         ),
     ]
 
-    enriched_node = enrich_node_with_requirements_summary(project_id, node, project_bindings=project_bindings, evidence_readiness=evidence_readiness)
+    enriched_node = enrich_node_with_requirements_summary(project_id, node, project_bindings=bindings, evidence_readiness=evidence_readiness)
     payload: dict[str, Any] = {
         "schemaVersion": "InspectionAuditWorkspace@1.0.0",
         # 去掉 businessPackSnapshot（实测约 393KB）：本接口每次点击节点都会被调用，
@@ -27488,23 +27495,20 @@ def compare_run_detail(request: Request, run_id: str):
 
 
 _STATE_FOOTPRINT_CACHE: dict[str, Any] = {"key": None, "value": None}
+STATE_FOOTPRINT_SAMPLE_SIZE = 8
 
 
 def repository_state_footprint() -> dict[str, Any]:
     """当前进程内业务状态的占用概览（A-1 / issue #9）。
 
-    全量业务状态（含 OCR 全文）常驻 API 进程内存。架构改造要先有容量评估，
-    评估要有实测数据——先把占用量暴露在管理端，让容量风险在触线前可见，
-    而不是等到 OOM 才发现。只统计条数与近似字节数，不导出业务内容。
+    全量业务状态（含 OCR 全文）常驻 API 进程内存。先把占用量暴露在管理端，
+    让容量风险在触线前可见，而不是等到 OOM 才发现。只统计条数与近似字节数，不导出业务内容。
+
+    字节数是**抽样估算**：每个集合均匀取几条算平均，再乘条数。原来把全部记录序列化一遍，
+    12 万条要 18–20 秒，而且期间整个进程停住，全站所有人都在等；按条数做的缓存也挡不住——
+    每次登录都会多一条审计记录（2026-12-23 审计第 4 批 P1-1，生产复现两次）。
+    容量评估要的是量级，不值得为它停一次站。
     """
-    # 这个统计要把**全部 41024 条记录**序列化一遍才能得出字节数——实测 5.08 秒。
-    # 而它挂在 config-overview 上，于是每打开一个 admin 页都要付这 5 秒：
-    # 权限 7.98s、报告模板 6.74s、Prompt 5.98s，PDF 里报的「8-9 秒」就是它。
-    #
-    # 一个纯诊断指标，不该让每次开页都等它。按「各集合条数」做指纹缓存：
-    # 条数没变就复用，容量评估要的是量级，不是实时精确值。
-    # （不做内容级哈希——那要遍历全部记录，跟直接算一样贵，等于用一个慢操作
-    #  去省另一个慢操作。这条教训在知识库探针那里已经付过一次。）
     cache_key = tuple(
         sorted((key, len(value)) for key, value in repo.state.items() if isinstance(value, list))
     )
@@ -27512,24 +27516,23 @@ def repository_state_footprint() -> dict[str, Any]:
     if cached is not None and _STATE_FOOTPRINT_CACHE.get("key") == cache_key:
         return repo.clone(cached)
     top: list[tuple[int, str, int]] = []
-    total_bytes = 0
-    total_records = 0
     unmeasured: list[str] = []
+    total_records = 0
     for key, value in repo.state.items():
         if not isinstance(value, list) or not value:
             continue
+        count = len(value)
+        total_records += count
+        step = max(1, -(-count // STATE_FOOTPRINT_SAMPLE_SIZE))
+        sample = value[::step]
         try:
-            size = len(json.dumps(value, ensure_ascii=False, default=str).encode("utf-8"))
-        except Exception:
-            # 量不出来就说量不出来。静默 continue 会让这个集合从统计里彻底消失，
-            # 那正是本指标要解决的问题（占用不可见）的翻版。
+            measured = len(json.dumps(sample, ensure_ascii=False, default=str).encode("utf-8"))
+        except Exception:  # noqa: BLE001 -- 量不出来就说量不出来，静默跳过会让这个集合从统计里消失
             unmeasured.append(key)
-            total_records += len(value)
             continue
-        total_bytes += size
-        total_records += len(value)
-        top.append((size, key, len(value)))
+        top.append((round(measured * count / len(sample)), key, count))
     top.sort(reverse=True)
+    total_bytes = sum(size for size, _, _ in top)
     footprint = {
         "totalBytes": total_bytes,
         "totalMegabytes": round(total_bytes / 1024 / 1024, 2),
@@ -27538,7 +27541,8 @@ def repository_state_footprint() -> dict[str, Any]:
             {"collection": key, "bytes": size, "recordCount": count} for size, key, count in top[:5]
         ],
         "unmeasuredCollections": unmeasured,
-        # 说清这是按条数指纹缓存的近似值，别让人以为是实时精确读数
+        # 说清这是抽样估算、按条数缓存的近似值，别让人以为是实时精确读数
+        "estimated": True,
         "measuredAt": server_time(),
     }
     _STATE_FOOTPRINT_CACHE["key"] = cache_key

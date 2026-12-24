@@ -3528,8 +3528,8 @@ def review_run_queue_status(review_run: dict[str, Any]) -> dict[str, Any]:
     return {"pending": True, "ahead": ids.index(task_id)}
 
 
-def review_run_view(review_run: dict[str, Any], *, include_sensitive: bool = False) -> dict[str, Any]:
-    view = output_contract.review_view_with_limitations(review_run, repo.state)
+def reconcile_abandoned_run(view: dict[str, Any]) -> None:
+    # 排队太久、没人执行的审查改显示成「未能执行」。直接改传进来的副本。
     queue = review_run_queue_status(view) if review_run_looks_abandoned(view) and view.get("status") == "queued" else {}
     if queue.get("pending"):
         # 还在队列里排着：不是没人执行，是还没轮到
@@ -3541,6 +3541,11 @@ def review_run_view(review_run: dict[str, Any], *, include_sensitive: bool = Fal
         view["statusReconciledFrom"] = "stale_queue"
         view["errorCode"] = view.get("errorCode") or "REVIEW_RUN_ABANDONED"
         view["errorMessage"] = view.get("errorMessage") or "任务排队后长时间没有进展，可能是执行进程已重启；请重新发起复核。"
+
+
+def review_run_view(review_run: dict[str, Any], *, include_sensitive: bool = False) -> dict[str, Any]:
+    view = output_contract.review_view_with_limitations(review_run, repo.state)
+    reconcile_abandoned_run(view)
     if not include_sensitive:
         prompt_audit = view.get("promptAudit") if isinstance(view.get("promptAudit"), dict) else {}
         view["promptSummary"] = {

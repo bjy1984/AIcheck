@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import ctypes
+import gc
 import hashlib
 import json
 import logging
@@ -23,6 +24,11 @@ import orjson
 
 from libs.audit_context import current_request_audit_context
 from libs.contracts.responses import server_time
+from libs.db.project_document_view import (
+    ProjectDocumentViewCache,
+    read_fingerprint,
+    read_project_document_rows,
+)
 from libs.db.review_handoff_commit_guard import assert_handoff_sources_unchanged
 from libs.db.state_freshness import StateFreshnessProbe
 from libs.field_confidence import field_review_status, is_low_confidence
@@ -355,6 +361,21 @@ def release_free_memory() -> None:
         return
 
 
+def settle_loaded_state() -> None:
+    """整库加载完成后调用：常驻数据移出垃圾回收的扫描范围，再归还空闲内存。
+
+    整库约 270 万个对象常驻内存。Python 每次完整回收都要把它们全扫一遍，期间整个进程停住：
+    生产上连续使用时约每 15 秒停一次、每次约 1.9 秒（2026-12-23 审计第 4 批 P1-4），
+    而这些数据本来就不会被回收。freeze 之后只扫后来新建的对象。
+
+    先 collect 再 freeze：已经没用的循环引用不要一起被永久留下。被替换掉的旧数据
+    仍按引用计数释放，不受影响。
+    """
+    gc.collect()
+    gc.freeze()
+    release_free_memory()
+
+
 class InMemoryRepository:
     def __init__(self, *, seed: bool = True) -> None:
         """seed=False 用于「造完立刻整体替换 state」的游离视图。
@@ -452,6 +473,7 @@ class InMemoryRepository:
         # 每个集合已加载到哪个时刻。有它才能只拉变化的行，
         # 没有它（进程刚起、或该集合从没整表加载过）就退回整表加载。
         self._collection_watermarks: dict[tuple[str, str], Any] = {}
+        self._document_view_cache = ProjectDocumentViewCache()
 
     @property
     def state(self) -> dict[str, Any]:
@@ -5614,6 +5636,8 @@ class InMemoryRepository:
 
         Worker writes must become visible to API reads without replacing the
         process-local repository state used by concurrent requests.
+
+        数据没变就重用上次读到的原文，见 libs/db/project_document_view.py。
         """
 
         with self._sync_postgres_lock:
@@ -5622,107 +5646,19 @@ class InMemoryRepository:
                 return self
             self.ensure_postgres_schema()
             tenant_id = configured_tenant_id()
-            project_collections = {
-                STATE_COLLECTIONS["documents"],
-                STATE_COLLECTIONS["bindings"],
-                STATE_COLLECTIONS["knowledge_files"],
-            }
-            rows = self.sync_postgres.execute(
-                """
-                SELECT collection, object_id, payload
-                FROM aicheck_state
-                WHERE tenant_id = %s
-                  AND collection = ANY(%s)
-                  AND payload ->> 'projectId' = %s
-                ORDER BY collection, updated_at DESC, object_id DESC
-                """,
-                (tenant_id, sorted(project_collections), project_id),
-            ).fetchall()
-            records: dict[tuple[str, str], dict[str, Any]] = {
-                (str(collection), str(object_id)): json.loads(json.dumps(payload))
-                for collection, object_id, payload in rows
-            }
-            document_ids = {
-                str(payload.get("id") or object_id)
-                for (collection, object_id), payload in records.items()
-                if collection == STATE_COLLECTIONS["documents"]
-            }
-            version_ids = {
-                str(payload.get("currentVersionId"))
-                for (collection, _), payload in records.items()
-                if collection == STATE_COLLECTIONS["documents"] and payload.get("currentVersionId")
-            }
-            if document_ids or version_ids:
-                related_collections = {
-                    STATE_COLLECTIONS[state_key]
-                    for state_key in (
-                        "versions",
-                        "bindings",
-                        "knowledge_files",
-                        "knowledge_tasks",
-                        "ocr_jobs",
-                        "ocr_parse_results",
-                        "ocr_pipeline_runs",
-                        "extracted_fields",
-                        "evidence_links",
-                        "node_evidence_links",
-                    )
-                }
-                related_rows = self.sync_postgres.execute(
-                    """
-                    SELECT collection, object_id, payload
-                    FROM aicheck_state
-                    WHERE tenant_id = %s
-                      AND collection = ANY(%s)
-                      AND (
-                           payload ->> 'projectId' = %s
-                           OR payload ->> 'documentId' = ANY(%s)
-                           OR payload ->> 'documentVersionId' = ANY(%s)
-                           OR object_id = ANY(%s)
-                      )
-                    ORDER BY collection, object_id
-                    """,
-                    (
-                        tenant_id,
-                        sorted(related_collections),
-                        project_id,
-                        sorted(document_ids),
-                        sorted(version_ids),
-                        sorted(document_ids | version_ids),
-                    ),
-                ).fetchall()
-                for collection, object_id, payload in related_rows:
-                    records[(str(collection), str(object_id))] = json.loads(json.dumps(payload))
-                version_ids.update(
-                    str(payload.get("id") or object_id)
-                    for (collection, object_id), payload in records.items()
-                    if collection == STATE_COLLECTIONS["versions"]
-                )
-            pipeline_ids = {
-                str(payload.get("id") or object_id)
-                for (collection, object_id), payload in records.items()
-                if collection == STATE_COLLECTIONS["ocr_pipeline_runs"]
-            }
-            if pipeline_ids:
-                stage_rows = self.sync_postgres.execute(
-                    """
-                    SELECT collection, object_id, payload
-                    FROM aicheck_state
-                    WHERE tenant_id = %s
-                      AND collection = %s
-                      AND payload ->> 'pipelineRunId' = ANY(%s)
-                    ORDER BY object_id
-                    """,
-                    (tenant_id, STATE_COLLECTIONS["ocr_stage_runs"], sorted(pipeline_ids)),
-                ).fetchall()
-                for collection, object_id, payload in stage_rows:
-                    records[(str(collection), str(object_id))] = json.loads(json.dumps(payload))
+            # 先取指纹再读数据：中间有人写入，下次指纹对不上就会重读
+            fingerprint = read_fingerprint(self.sync_postgres, tenant_id, STATE_COLLECTIONS)
+            rows = self._document_view_cache.get(tenant_id, project_id, fingerprint)
+            if rows is None:
+                rows = read_project_document_rows(self.sync_postgres, tenant_id, project_id, STATE_COLLECTIONS)
+                self._document_view_cache.put(tenant_id, project_id, fingerprint, rows)
             self.sync_postgres.commit()
 
+        # 解开放在锁外面：几十毫秒，不让别的请求跟着等
         collection_to_state = {value: key for key, value in STATE_COLLECTIONS.items()}
         detached_state: dict[str, Any] = {state_key: [] for state_key in STATE_COLLECTIONS}
         detached_state["idempotency"] = {}
-        for (collection, _), payload in records.items():
+        for collection, payload in rows.decode():
             state_key = collection_to_state.get(collection)
             if state_key:
                 detached_state[state_key].append(payload)
@@ -6997,7 +6933,7 @@ def load_state(selected_state_keys: set[str] | None = None, tenant_id: str | Non
     if postgres_persistence_configured():
         repo.load_from_sync_postgres(selected_state_keys, tenant_id=tenant_id)
         if selected_state_keys is None:
-            release_free_memory()
+            settle_loaded_state()
         return
     repo.load_from_sqlite(selected_state_keys, tenant_id=tenant_id)
 

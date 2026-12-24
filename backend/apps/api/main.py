@@ -82,8 +82,8 @@ from libs.db.repository import (
     flush_state,
     load_state,
     postgres_persistence_configured,
-    release_free_memory,
     repo,
+    settle_loaded_state,
 )
 from libs.integrations.storage import ObjectStorageUnavailable, object_storage
 from libs.integrations.task_dispatcher import mineru_execution_mode
@@ -187,7 +187,8 @@ async def lifespan(app: FastAPI):
     if getattr(getattr(app, "state", None), "postgres_error", None):
         load_state()  # 数据库刚才没连上、退回了本地文件：再试一次
     bootstrap_local_roles_if_configured()
-    release_free_memory()
+    if postgres_persistence_configured():
+        settle_loaded_state()
     validate_security_runtime()
     if not authentication_enforced():
         # 关闭认证会连带使项目隔离、节点范围、角色校验全部失效（authorized_node_scope

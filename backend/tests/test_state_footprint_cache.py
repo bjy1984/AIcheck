@@ -27,13 +27,26 @@ PDF 里报的「切换加载时间长，在 8-9 秒」就是它。
 - 集合条数不变就复用缓存，不重新序列化
 - 条数变了要重算——容量涨了却还报旧数字，比慢更糟
 - 不做内容级哈希：那要遍历全部记录，跟直接算一样贵
+
+## 2026-12-23：缓存挡不住，改成抽样
+
+记录涨到 12 万条，算一次要 18–20 秒，期间整个进程停住、全站都在等；而每次登录
+都会多一条审计记录，「条数没变」几乎不成立。改成每个集合取几条估算。
 """
 
 from __future__ import annotations
 
 import inspect
 
+import pytest
+
 from apps.api import routes
+
+
+@pytest.fixture(autouse=True)
+def _own_documents(monkeypatch):
+    """用自己的一份文件清单：塞进共用清单的假记录没有项目编号，会弄坏后面的测试。"""
+    monkeypatch.setitem(routes.repo.state, "documents", list(routes.repo.state.get("documents") or []))
 
 
 def _reset() -> None:
@@ -97,3 +110,27 @@ def test_返回副本而不是缓存对象():
     first["totalRecords"] = -1
     second = routes.repository_state_footprint()
     assert second["totalRecords"] != -1
+
+
+def test_只抽样不遍历全部记录(monkeypatch):
+    """管理员开一次后台，不能让全站停下来等它把整库转成文字。"""
+    _reset()
+    records = [{"id": f"DOC-FP-{index}", "text": "内容" * 20} for index in range(5000)]
+    monkeypatch.setitem(routes.repo.state, "documents", records)
+    serialized = {"n": 0}
+    real_dumps = routes.json.dumps
+
+    def counting_dumps(value, *args, **kwargs):
+        serialized["n"] += len(value) if isinstance(value, list) else 1
+        return real_dumps(value, *args, **kwargs)
+
+    monkeypatch.setattr(routes.json, "dumps", counting_dumps)
+    result = routes.repository_state_footprint()
+    collections = sum(isinstance(value, list) for value in routes.repo.state.values())
+    assert serialized["n"] <= collections * routes.STATE_FOOTPRINT_SAMPLE_SIZE
+    assert result["estimated"] is True
+
+    exact = len(real_dumps(records, ensure_ascii=False).encode("utf-8"))
+    documents = next(item for item in result["largestCollections"] if item["collection"] == "documents")
+    assert documents["recordCount"] == 5000
+    assert abs(documents["bytes"] - exact) < exact * 0.05, "记录大小均匀时估算应当很接近"
